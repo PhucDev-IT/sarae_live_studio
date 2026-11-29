@@ -1,0 +1,123 @@
+"""How the host calls a viewer by name when it answers them aloud.
+
+Ported from sarae-ai-live-studio (phase1 sanitizer.speakable_name and autonomous/core/style.soften_call), PM 29 Nov 2026:
+
+* A real nickname is full of decoration and family names. Only a name a seller would say is used: "🌸Hoa🌸" -> "Hoa",
+  "Nguyễn Phúc" -> "Phúc", "Trần Thị Thu Hà" -> "Thu Hà"; digits, gamer tags, other scripts -> no name at all.
+* "Nguyễn Phúc ơi," spoken on its own came out shouted, high and drawn out ("ơi" carries the calling-across-a-room tune,
+  and a short clip on its own is read loudest). Half of the answers keep "Phúc ơi, ..."; the others open on a lone "Dạ,"
+  and say the name where the voice comes down: "Dạ, mẫu này có màu trắng thôi Phúc ạ." "Dạ" never runs into the name,
+  and two "ơi" calls are never close together.
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+
+_NOT_A_NAME = {"ban", "shop", "admin", "khach", "user", "guest", "em", "chi", "anh", "minh", "toi", "ca nha",
+               "moi nguoi", "nguoi xem", "tiktok", "live", "test"}
+# Common Vietnamese family names: "Nguyễn Thu Hà" is called "Thu Hà", as a seller would.
+_SURNAMES = {"nguyen", "tran", "le", "pham", "hoang", "huynh", "phan", "vu", "vo", "dang", "bui", "do", "ho", "ngo",
+             "duong", "ly", "dinh", "truong", "lam", "mai", "trinh", "dao", "cao", "luong", "ha", "ta", "quach"}
+# Two words, a family name first: only names that rarely start a given name ("Hoàng Anh", "Mai Anh" stay whole), and never
+# when what is left reads as a pronoun ("Anh", "Em").
+_SURNAMES_OF_TWO = {"nguyen", "tran", "le", "pham", "huynh", "phan", "vu", "vo", "dang", "bui", "do", "ngo", "duong",
+                    "dinh", "truong", "trinh", "luong", "quach"}
+_PRONOUN_WORDS = {"anh", "em", "chi", "co", "ba", "me", "con", "chu", "bac", "di", "thim", "ong", "ban", "minh"}
+_SEPARATORS = re.compile(r"[._\-~|/·•]+")
+_BRACKETED = re.compile(r"[(\[{【「][^)\]}】」]*[)\]}】」]")
+
+
+def _fold(text: str) -> str:
+    text = unicodedata.normalize("NFD", text.casefold().replace("đ", "d"))
+    return "".join(ch for ch in text if not unicodedata.combining(ch))
+
+
+def _latin_word(word: str) -> bool:
+    return all(ch.isalpha() and "LATIN" in unicodedata.name(ch, "") for ch in word)
+
+
+def speakable_name(display: str | None) -> str | None:
+    """A viewer name the host can say aloud, or None (then the answer is spoken without a name)."""
+    if not display:
+        return None
+    s = unicodedata.normalize("NFC", str(display)).strip()
+    if not s or len(s) > 40:
+        return None
+    outside = _BRACKETED.sub(" ", s)
+    if outside.strip() and any(ch.isalpha() for ch in outside):
+        s = outside                          # "Hoa (Sài Gòn)": the bracket is a note, not the name
+    if any(ch.isdigit() for ch in s):
+        return None                          # "béo 99", "user12345": not a name to say aloud
+    s = _SEPARATORS.sub(" ", s)
+    kept = []
+    for ch in s:
+        if ch.isalpha() or ch.isspace():
+            kept.append(ch)
+        elif unicodedata.category(ch)[0] in "SPZC" or unicodedata.category(ch) == "Mn":
+            kept.append(" ")                 # decoration (emoji, symbols, brackets) around or between words
+        else:
+            return None
+    words = "".join(kept).split()
+    if not words or any(not _latin_word(w) for w in words):
+        return None
+    for w in words:
+        if not (w.isupper() or w.islower() or (w[0].isupper() and w[1:].islower())):
+            return None                      # "xX", "KiLLer": a gamer tag, not a name
+    if len(words) >= 3 and _fold(words[0]) in _SURNAMES:
+        words = words[1:]
+    elif len(words) == 2 and _fold(words[0]) in _SURNAMES_OF_TWO and _fold(words[1]) not in _PRONOUN_WORDS:
+        words = words[1:]
+    if len(words) > 2:
+        words = words[-2:]
+    if any(not 2 <= len(w) <= 10 for w in words) or len(" ".join(words)) > 20:
+        return None
+    if _fold(" ".join(words)) in _NOT_A_NAME or any(_fold(w) in {"admin", "shop", "tiktok", "user"} for w in words):
+        return None
+    return " ".join(w if not (w.isupper() or w.islower()) else w[:1].upper() + w[1:].lower() for w in words)
+
+
+_LEADING_DA = re.compile(r"^dạ\s*,?\s*", re.IGNORECASE)
+_FIRST = re.compile(r"^(?P<body>.*?)(?P<punct>[.!?…]+)(?=\s|$)(?P<tail>.*)$", re.DOTALL)
+_SOFT_END = re.compile(r"\b(?P<end>(?:đó\s+)?(?:nha|nhé|nghen|nè|đó))(?:\s+bạn)?$", re.IGNORECASE)
+
+
+def _name_last(sentence: str, name: str) -> str:
+    """The first sentence with the name where the voice comes down: before a final "ạ" ("thôi Lan ạ"), after a soft
+    ending ("vừa nha Phúc"), at the end of a question ("size nào vậy Hà?"), else after "nha" (or "đó" when the sentence
+    already has a "nha")."""
+    m = _FIRST.match(sentence)
+    body, punct, tail = (m.group("body"), m.group("punct"), m.group("tail")) if m else (sentence.rstrip(), ".", "")
+    body = body.rstrip(" ,")
+    if re.search(r"\bạ$", body):
+        body = body[:-1].rstrip() + f" {name} ạ"
+    elif (soft := _SOFT_END.search(body)):
+        body = body[:soft.start()] + soft.group("end") + f" {name}"
+    elif "?" in punct:
+        body = f"{body} {name}"
+    elif not re.search(r"\bnha\b", body, re.IGNORECASE):
+        body = f"{body} nha {name}"
+    else:
+        body = f"{body} đó {name}"
+    return body + punct + tail
+
+
+def soft_answer(text: str, name: str) -> str:
+    """'Mẫu này có màu trắng thôi ạ.' + 'Phúc' -> 'Dạ, mẫu này có màu trắng thôi Phúc ạ.' Words and meaning stay."""
+    rest = _LEADING_DA.sub("", " ".join(str(text).split()))
+    if not rest:
+        return text
+    named = re.search(rf"\b{re.escape(name)}\b", rest, re.IGNORECASE)
+    words = rest.split()
+    # "Mẫu này" -> "mẫu này" after the comma; a name or place ("Đà Nẵng") or "M" stays as written
+    if (words[0][:1].isupper() and not words[0].isupper() and not (len(words) > 1 and words[1][:1].isupper())
+            and not (named and named.start() == 0)):
+        rest = rest[:1].lower() + rest[1:]
+    return f"Dạ, {rest}" if named else f"Dạ, {_name_last(rest, name)}"
+
+
+def keep_oi(text: str, recent_calls: list[bool]) -> bool:
+    """Keep "Tên ơi," for this answer? About half of the calls, never when one of the last three answers already
+    opened on "ơi" (``recent_calls``: True for each recent answer that did)."""
+    return not any(recent_calls[-3:]) and sum(map(ord, text)) % 2 == 0

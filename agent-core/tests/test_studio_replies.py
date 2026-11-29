@@ -269,8 +269,11 @@ def test_manual_voice_uses_settings_name_and_edited_text(studio):
     result = desk.speak({"id": entry_id, "text": "  Dạ   389k ạ "})["entry"]
     assert result["stage"] == "done" and result["voice"]["status"] == "QUEUED" and result["reply"] == "Dạ 389k ạ"
     call = voice.calls[0]
-    assert (call["text"], call["voice"], call["rate"], call["duck"], call["intro"]) == \
-        ("Dạ ba trăm tám mươi chín ca ạ", "vi-VN-NamMinhNeural", 10, False, "Lan ơi,")
+    assert (call["voice"], call["rate"], call["duck"]) == ("vi-VN-NamMinhNeural", 10, False)
+    # the name is either its own "Lan ơi," clip or inside the line where the voice comes down (viewer_name.py)
+    assert (call["text"], call["intro"]) in (("Dạ ba trăm tám mươi chín ca ạ", "Lan ơi,"),
+                                             ("Dạ, ba trăm tám mươi chín ca Lan ạ.", None),
+                                             ("Dạ, ba trăm tám mươi chín ca Lan ạ", None))
     assert error_code(lambda: desk.speak({"id": entry_id, "text": ""})) == "VALIDATION_ERROR"
 
 

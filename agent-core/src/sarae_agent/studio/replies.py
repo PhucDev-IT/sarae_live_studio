@@ -31,6 +31,7 @@ from .models import StudioError
 from .ai import product_brief
 from .knowledge import load_shop, qa_match
 from .speech import PriceReader
+from .viewer_name import keep_oi, soft_answer, speakable_name
 from .voice_server import LocalVoiceServer, VOICE_ID
 
 log = logging.getLogger(__name__)
@@ -298,6 +299,7 @@ class ReplyDesk:
         self._history: dict[str, deque] = {}
         # The voice says "109 ca", never "nghìn"; the TikTok comment keeps "109k".
         self._prices = PriceReader()
+        self._calls: deque[bool] = deque(maxlen=3)      # recent spoken answers: True when it opened on "Tên ơi,"
         self._closed = False
         self._comment_busy = False
         self.stats = {"received": 0, "ignored": 0, "skipped": 0, "answered": 0, "spoken": 0, "commented": 0,
@@ -568,9 +570,18 @@ class ReplyDesk:
                 entry["voice"] = {"status": "EXPIRED", "detail": "Câu hỏi đã quá cũ."}
                 self._changed()
                 return
-        name = (entry["nickname"] or "").strip()
-        # The viewer's name is its own cached clip, so the answer body is reused for everyone.
-        intro = f"{name[:40]} ơi," if settings["call_name"] and name else None
+        name = speakable_name(entry["nickname"]) if settings["call_name"] else None
+        # "Tên ơi," is its own cached clip, so the answer body is reused for everyone. About half the answers say the
+        # name inside the line instead ("Dạ, ... Phúc ạ", viewer_name.py): a lone "Nguyễn Phúc ơi," was read shouted.
+        intro = None
+        if name:
+            with self._lock:
+                oi = keep_oi(text, list(self._calls))
+                self._calls.append(oi)
+            if oi:
+                intro = f"{name} ơi,"
+            else:
+                text = soft_answer(text, name)
         try:
             voice = settings["voice"]
             options = {}

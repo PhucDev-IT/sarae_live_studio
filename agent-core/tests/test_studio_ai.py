@@ -244,9 +244,10 @@ def test_reply_prompt_sizes_by_weight_when_height_is_missing():
     # Weight alone is enough: no "need your height" and no operator review for it.
     assert "chỉ cho cân nặng" in rule and "không bắt hỏi chiều cao" in rule and "needs_review = false" in rule
     assert "ưu tiên cân nặng" in rule and "ngoài bảng size" in rule
-    # Out of range: one short line, no "ngoài bảng size / không cam kết" tail; in range: "Bạn 54kg mặc size M vừa nha."
-    assert "Mẫu này có size đến 65kg thôi bạn." in rule and "KHÔNG thêm câu nào khác" in rule
-    assert "Bạn 54kg mặc size M vừa nha." in rule
+    # Out of range: one short line, no "ngoài bảng size / không cam kết" tail; in range: "Mình 54kg mặc size M vừa nha."
+    # (the owner calls viewers "mình", never "bạn", 29 Nov)
+    assert "Mẫu này có size đến 65kg thôi ạ." in rule and "KHÔNG thêm câu nào khác" in rule
+    assert "Mình 54kg mặc size M vừa nha." in rule
 
 
 def test_reply_prompt_sends_on_air_requests_to_review():
