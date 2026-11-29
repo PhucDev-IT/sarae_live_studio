@@ -244,6 +244,18 @@ def test_reply_prompt_sizes_by_weight_when_height_is_missing():
     # Weight alone is enough: no "need your height" and no operator review for it.
     assert "chỉ cho cân nặng" in rule and "không bắt hỏi chiều cao" in rule and "needs_review = false" in rule
     assert "ưu tiên cân nặng" in rule and "ngoài bảng size" in rule
+    # Out of range: one short line, no "ngoài bảng size / không cam kết" tail; in range: "Bạn 54kg mặc size M vừa nha."
+    assert "Mẫu này có size đến 65kg thôi bạn." in rule and "KHÔNG thêm câu nào khác" in rule
+    assert "Bạn 54kg mặc size M vừa nha." in rule
+
+
+def test_reply_prompt_sends_on_air_requests_to_review():
+    from sarae_agent.studio.ai import reply_prompt
+    system, _ = reply_prompt("đứng xa xem quần đi", "Lan", None)
+    rule = system.split("6c.")[1].split("7.")[0]
+    # "Stand back so I can see" must not get a promise the video can't keep: hold it for the seller.
+    assert "đứng xa" in rule and "KHÔNG hứa" in rule
+    assert "Reply rỗng" in rule and "needs_review = true" in rule
 
 
 def test_a_weight_only_chart_hides_height_from_the_ai():
