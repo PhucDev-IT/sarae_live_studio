@@ -352,6 +352,7 @@ class CameraFeed:
         self._stop = threading.Event()
         self._camera: Camera | None = None
         self._size = (720, 1280, 30)
+        self._frames = 0
         self._decoder: _VideoDecoder | None = None
         self._buffers: list[bytearray] = []
         self._frame = None
@@ -381,6 +382,11 @@ class CameraFeed:
                 self._stop.wait(RETRY_SECONDS)
                 continue
             try:
+                if self._size_changed():  # 720p <-> 1080p chosen in the settings: reopen at the new size
+                    log.info("Đổi cỡ camera ảo, mở lại")
+                    self._close_decoder()
+                    self._close_camera()
+                    continue
                 self.tick()
                 self._camera.device.sleep_until_next_frame()
             except Exception as exc:  # noqa: BLE001 - a driver gone mid-LIVE: reopen it
@@ -407,6 +413,14 @@ class CameraFeed:
         log.info("Camera ảo '%s' %sx%s@%s (%s)", self._camera.name, width, height, cfg.fps,
                  self._camera.pixel_format)
         return True
+
+    def _size_changed(self) -> bool:
+        """About once a second (reading the config every frame would copy it 30 times a second)."""
+        self._frames += 1
+        if self._frames % max(1, self._size[2]) != 0:
+            return False
+        cfg = self._config.get().camera
+        return (*camera_size(cfg), cfg.fps) != self._size
 
     def tick(self) -> None:
         """One frame: follow the clock, send the frame for its second to the camera."""

@@ -277,9 +277,9 @@ function ObsSettings({ status, live, onClose, onChanged, onNotice }: { status: O
     setBusy('mode')
     setError('')
     try {
-      const next = await studioClient.audioConfigure({ voice_output: audio.voice_output, device: audio.device, monitor_device: audio.monitor_device })
+      const next = await studioClient.audioConfigure({ voice_output: audio.voice_output, device: audio.device, monitor_device: audio.monitor_device, camera_size: audio.camera_size })
       const obsNext = await studioClient.obsStatus()
-      if (mounted.current) { setAudio(next); setSavedMode(next.voice_output); setCurrent(obsNext); onChanged(obsNext); onNotice(next.voice_output === 'device' ? 'Đã chuyển sang camera ảo (không dùng OBS).' : 'Đã chuyển sang dùng OBS.') }
+      if (mounted.current) { setAudio(next); setSavedMode(next.voice_output); setCurrent(obsNext); onChanged(obsNext); onNotice(next.voice_output === savedMode ? 'Đã lưu cách phát.' : next.voice_output === 'device' ? 'Đã chuyển sang camera ảo (không dùng OBS).' : 'Đã chuyển sang dùng OBS.') }
     } catch (cause) { if (mounted.current) setError(errorMessage(cause)) }
     finally { if (mounted.current) setBusy('') }
   }

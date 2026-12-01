@@ -10,10 +10,11 @@ export function LiveModeFields({ audio, camera, driver, installing, onInstallDri
   const test = async () => {
     setTesting(true)
     onError('')
-    try { const next = await studioClient.audioTest(audio.device, audio.monitor_device); onChange({ ...next, voice_output: audio.voice_output, device: audio.device, monitor_device: audio.monitor_device }) }
+    try { const next = await studioClient.audioTest(audio.device, audio.monitor_device); onChange({ ...next, voice_output: audio.voice_output, device: audio.device, monitor_device: audio.monitor_device, camera_size: audio.camera_size }) }
     catch (cause) { onError(errorMessage(cause)) }
     finally { setTesting(false) }
   }
+  const size = audio.camera_size === '1080p' ? '1080×1920' : '720×1280'
   const options = (selected: string) => (audio.devices.includes(selected) || !selected ? audio.devices : [...audio.devices, selected])
     .map(name => <option key={name} value={name}>{name}{audio.devices.includes(name) ? '' : ' · không thấy'}</option>)
   return <>
@@ -21,7 +22,7 @@ export function LiveModeFields({ audio, camera, driver, installing, onInstallDri
       <button type="button" role="radio" aria-checked={audio.voice_output === 'obs'} className={audio.voice_output === 'obs' ? 'active' : ''} disabled={disabled} onClick={() => choose('obs')}>Dùng OBS</button>
       <button type="button" role="radio" aria-checked={audio.voice_output === 'device'} className={audio.voice_output === 'device' ? 'active' : ''} disabled={disabled} onClick={() => choose('device')}>Camera ảo, không OBS (máy yếu)</button>
     </div>
-    <p className="studio-field-hint left">{audio.voice_output === 'obs' ? 'OBS phát video và giọng đọc; Studio điều khiển Media Source trong OBS.' : 'Studio tự phát video ra camera ảo dọc 9:16 (720×1280, nhẹ hơn OBS nhiều); tiếng video và giọng đọc đi qua VB-CABLE; ghim đúng mốc như khi dùng OBS.'}</p>
+    <p className="studio-field-hint left">{audio.voice_output === 'obs' ? 'OBS phát video và giọng đọc; Studio điều khiển Media Source trong OBS.' : 'Studio tự phát video ra camera ảo dọc 9:16 (nhẹ hơn OBS nhiều); tiếng video và giọng đọc đi qua VB-CABLE; ghim đúng mốc như khi dùng OBS.'}</p>
     {audio.voice_output === 'device' && <>
       <div className="studio-form-row">
         <label className="studio-field">Phát tiếng video + giọng ra<select value={audio.device} disabled={disabled} onChange={event => onChange({ ...audio, device: event.target.value })}>
@@ -31,13 +32,19 @@ export function LiveModeFields({ audio, camera, driver, installing, onInstallDri
           <option value="">Không</option>{options(audio.monitor_device)}
         </select></label>
       </div>
+      <div className="studio-form-row">
+        <label className="studio-field">Chất lượng camera<select value={audio.camera_size} disabled={disabled} onChange={event => onChange({ ...audio, camera_size: event.target.value as AudioOutput['camera_size'] })}>
+          <option value="720p">720p · 720×1280 (nhẹ, máy 8GB)</option>
+          <option value="1080p">1080p · 1080×1920 (nét hơn, tốn CPU/RAM hơn)</option>
+        </select></label>
+      </div>
       {camera?.state === 'ready' && <div className="studio-callout"><Camera size={16} /><span>Camera ảo sẵn sàng: “{camera.camera}”{camera.width ? ` · ${camera.width}×${camera.height}` : ''}.</span></div>}
       {driver && !driver.installed && <div className="studio-callout warning"><AlertTriangle size={16} /><span>{driver.can_install ? 'Máy chưa có driver camera ảo. Bấm Cài driver camera ảo rồi chọn Yes khi Windows hỏi quyền admin (chỉ một lần, không cần cài OBS).' : 'Máy chưa có driver camera ảo và bộ cài này không kèm driver. Cài lại Sarae Live Studio bản mới.'}</span></div>}
       {driver && !driver.installed && driver.can_install && onInstallDriver && <div><button type="button" className="studio-button primary" disabled={disabled || installing} onClick={onInstallDriver}><Camera size={15} />{installing ? 'Đang chờ Windows…' : 'Cài driver camera ảo'}</button></div>}
       {camera && camera.state !== 'ready' && camera.error && driver?.installed !== false && <div className="studio-callout warning"><AlertTriangle size={16} /><span>{camera.error}</span></div>}
       {!audio.cable_device && <div className="studio-callout warning"><AlertTriangle size={16} /><span>Chưa thấy VB-CABLE (“CABLE Input”). Cài VB-CABLE, khởi động lại máy rồi mở lại cài đặt này.</span></div>}
       {audio.error && <ErrorNotice message={audio.error} />}
-      <p className="studio-muted">Trong TikTok LIVE Studio: thêm nguồn Camera, chọn “OBS Virtual Camera” (720×1280), chọn micro “CABLE Output”, tắt âm thanh máy tính. Không cần mở OBS. Bấm Phát phiên ở đây là video lên camera.</p>
+      <p className="studio-muted">Trong TikTok LIVE Studio: thêm nguồn Camera, chọn “OBS Virtual Camera” ({size}), chọn micro “CABLE Output”, tắt âm thanh máy tính. Không cần mở OBS. Bấm Phát phiên ở đây là video lên camera.</p>
       <div><button type="button" className="studio-button" disabled={disabled || testing} onClick={() => void test()}><Volume2 size={15} />{testing ? 'Đang phát thử…' : 'Phát thử giọng'}</button></div>
     </>}
   </>

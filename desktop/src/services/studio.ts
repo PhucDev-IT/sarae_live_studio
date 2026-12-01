@@ -129,6 +129,8 @@ export interface AudioOutput {
   voice_output: 'obs' | 'device'
   device: string
   monitor_device: string
+  /** Size of the virtual camera without OBS, always portrait 9:16: 720p = 720x1280, 1080p = 1080x1920. */
+  camera_size: '720p' | '1080p'
   devices: string[]
   cable_device: string | null
   error: string | null
@@ -459,7 +461,7 @@ export const studioClient = {
   replies: (method: 'status' | 'chat_stop' | 'stop_voice' | 'voices' | 'voices_start') => request<ReplyDeskStatus>(`studio.replies.${method}`),
   repliesConfigure: (input: Partial<ReplySettings>) => request<ReplyDeskStatus>('studio.replies.configure', { ...input }),
   audioOutput: () => request<AudioOutput>('studio.replies.audio'),
-  audioConfigure: (input: Partial<Pick<AudioOutput, 'voice_output' | 'device' | 'monitor_device'>>) => request<AudioOutput>('studio.replies.audio_configure', { ...input }),
+  audioConfigure: (input: Partial<Pick<AudioOutput, 'voice_output' | 'device' | 'monitor_device' | 'camera_size'>>) => request<AudioOutput>('studio.replies.audio_configure', { ...input }),
   /** Plays one test sentence on these devices without saving them. */
   audioTest: (device: string, monitorDevice: string) => request<AudioOutput>('studio.replies.audio_test', { device, monitor_device: monitorDevice }),
   repliesChatStart: (username?: string) => request<ReplyDeskStatus>('studio.replies.chat_start', username ? { username } : {}),

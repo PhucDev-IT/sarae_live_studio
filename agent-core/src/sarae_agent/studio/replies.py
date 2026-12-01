@@ -25,6 +25,7 @@ from collections import deque
 from datetime import datetime, timezone
 from typing import Callable
 
+from sarae_agent.config import CAMERA_SIZES
 from sarae_agent.errors import AgentError
 
 from .models import StudioError
@@ -803,10 +804,11 @@ class ReplyDesk:
             devices, error = [], f"Không đọc được danh sách thiết bị âm thanh: {exc}"[:200]
         cable = next((name for name in devices if "cable input" in name.casefold()), None)
         return {"voice_output": cfg.voice_output, "device": cfg.device, "monitor_device": cfg.monitor_device,
-                "devices": devices, "cable_device": cable, "error": error}
+                "camera_size": self.live.config.get().camera.size, "devices": devices, "cable_device": cable,
+                "error": error}
 
     def audio_configure(self, params: dict) -> dict:
-        unknown = set(params) - {"voice_output", "device", "monitor_device"}
+        unknown = set(params) - {"voice_output", "device", "monitor_device", "camera_size"}
         if unknown:
             raise StudioError("VALIDATION_ERROR", "Unexpected parameters.", {"fields": sorted(map(str, unknown))})
         if "voice_output" in params and params["voice_output"] not in ("obs", "device"):
@@ -814,12 +816,21 @@ class ReplyDesk:
         for key in ("device", "monitor_device"):
             if key in params and (not isinstance(params[key], str) or len(params[key]) > 200):
                 raise StudioError("VALIDATION_ERROR", "Tên thiết bị âm thanh không hợp lệ.", {"field": key})
-        before = self.live.config.get().audio.voice_output
+        if "camera_size" in params and params["camera_size"] not in CAMERA_SIZES:
+            raise StudioError("VALIDATION_ERROR", "Chất lượng camera không hợp lệ.", {"field": "camera_size"})
+        current = self.live.config.get()
+        before = current.audio.voice_output
         switching = params.get("voice_output", before) != before
         if switching and self.live.engine.active:
             raise StudioError("SESSION_LIVE", "Dừng phiên LIVE trước khi đổi giữa OBS và không dùng OBS.")
+        resizing = params.get("camera_size", current.camera.size) != current.camera.size
+        if resizing and self.live.engine.active:  # TikTok would lose the camera while it reopens at the new size
+            raise StudioError("SESSION_LIVE", "Dừng phiên LIVE trước khi đổi chất lượng camera.")
+        patch: dict = {"audio": {key: params[key] for key in params if key != "camera_size"}}
+        if "camera_size" in params:
+            patch["camera"] = {"size": params["camera_size"]}
         try:
-            self.live.config.update({"audio": {key: params[key] for key in params}})
+            self.live.config.update(patch)
         except Exception as exc:  # noqa: BLE001 - ConfigError names the field
             raise StudioError("VALIDATION_ERROR", f"Cài đặt âm thanh không hợp lệ: {str(exc)[:160]}") from exc
         if switching:  # the video clock now comes from OBS, or from VirtualObs: reconnect and reload the engine

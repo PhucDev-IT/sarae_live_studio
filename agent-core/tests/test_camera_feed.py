@@ -226,3 +226,36 @@ def test_driver_install_registers_both_dlls_once(tmp_path, monkeypatch):
     with pytest.raises(AgentError) as caught:
         camera_driver.install(run_elevated=elevated)
     assert caught.value.code == "CAMERA_DRIVER_MISSING"
+
+
+# --- 720p / 1080p chosen in the settings ------------------------------------------------------------
+def test_camera_reopens_at_the_size_chosen_in_the_settings(home):
+    config = ConfigStore()
+    config.update({"camera": {"fps": 20}})
+    opened = []
+    f = CameraFeed(config, lambda: None, camera=lambda w, h, fps: opened.append((w, h)) or Camera(FakeCameraDevice(), "nv12", "x"),
+                   audio=Audio(), start=False)
+    assert f._open() and opened == [(720, 1280)]
+    assert not any(f._size_changed() for _ in range(40)), "unchanged: never reopens"
+    config.update({"camera": {"size": "1080p"}})
+    assert any(f._size_changed() for _ in range(20)), "noticed within a second of frames"
+    f._close_camera()
+    assert f._open() and opened[-1] == (1080, 1920) and f.status()["width"] == 1080
+
+
+def test_settings_save_camera_size_but_not_during_a_live(home):
+    from types import SimpleNamespace
+    from sarae_agent.studio.models import StudioError
+    from sarae_agent.studio.replies import ReplyDesk
+    config = ConfigStore()
+    engine = SimpleNamespace(active=False)
+    desk = SimpleNamespace(live=SimpleNamespace(config=config, engine=engine), audio=lambda: {"ok": True})
+    ReplyDesk.audio_configure(desk, {"camera_size": "1080p"})
+    assert config.get().camera.size == "1080p" and config.get().audio.voice_output == "obs"
+    with pytest.raises(StudioError):
+        ReplyDesk.audio_configure(desk, {"camera_size": "4k"})
+    engine.active = True
+    with pytest.raises(StudioError) as caught:
+        ReplyDesk.audio_configure(desk, {"camera_size": "720p"})
+    assert caught.value.code == "SESSION_LIVE" and config.get().camera.size == "1080p"
+    ReplyDesk.audio_configure(desk, {"camera_size": "1080p", "device": "CABLE Input"})  # same size: fine while LIVE
