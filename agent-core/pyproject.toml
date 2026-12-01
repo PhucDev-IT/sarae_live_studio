@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sarae-agent-core"
-version = "0.3.0"
+version = "0.3.1"
 description = "Sarae Live Studio Core: local OBS, media, LIVE replies, voices and the Studio transport (no UI)"
 requires-python = ">=3.11,<3.14"
 # Studio Core runtime dependencies (the server in backend/ never installs these).
@@ -19,6 +19,9 @@ dependencies = [
     "playwright>=1.55,<2",
     # Read-only public LIVE chat for the local studio's reply desk.
     "TikTokLive==7.0.1",
+    # Voice straight to a sound device (e.g. VB-CABLE) when TikTok LIVE Studio runs without OBS.
+    "miniaudio>=1.59,<2",
+    "pyvirtualcam>=0.12,<1",
 ]
 
 [project.optional-dependencies]

@@ -128,6 +128,7 @@ class StudioLive:
         self.gate = _LiveGate(self)
         self.scheduler = TimelineScheduler(_PinExecutor(self), self.gate, emit=self._timeline_event)
         self.engine.on_position = self._on_position
+        self.engine.plays_elsewhere = lambda: self.obs.virtual
         # Overlays (dev LIVE_OVERLAYS.md §9-10): the Agent's OverlayService and renderer page, fed from local data.
         # Its own port and Browser Source name, so an Agent on the same PC keeps its "Sarae Overlay" untouched.
         from sarae_agent.config import paths
@@ -136,7 +137,8 @@ class StudioLive:
         overlay = self.config.get().overlay
         if overlay.port == 17891 or overlay.source_name == "Sarae Overlay":
             self.config.update({"overlay": {"port": STUDIO_OVERLAY_PORT, "source_name": STUDIO_OVERLAY_SOURCE}})
-        self.overlay = OverlayService(self.config, self.obs.request, lambda: self.obs.status().get("connected", False),
+        self.overlay = OverlayService(self.config, self.obs.request,
+                                      lambda: self.obs.status().get("connected", False) and not self.obs.virtual,
                                       self._video_sources, self._overlay_snapshot, service.overlay_image,
                                       OverlayCache(paths.overlay_cache),
                                       playback_state=lambda: {"active": self.engine.active, "paused": self.engine.paused,
@@ -254,7 +256,12 @@ class StudioLive:
 
     # --- OBS -------------------------------------------------------------------------------
     def obs_status(self, params: dict | None = None) -> dict:
-        status = self.obs.inspect() if self.obs.status().get("connected") else self.obs.status()
+        if self.obs.virtual and not self.obs.status().get("connected"):
+            try:  # no OBS on this PC: the stand-in clock is always there
+                self.obs.connect()
+            except AgentError:
+                pass
+        status =self.obs.inspect() if self.obs.status().get("connected") else self.obs.status()
         cfg = self.config.get().obs
         return {**status, "dual_mode": cfg.dual_mode, "source_a": cfg.source_a, "source_b": cfg.source_b,
                 "dual_sources": self.engine._sources()}

@@ -11,7 +11,7 @@ import logging
 import os
 import threading
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlparse
 
 from pydantic import BaseModel, Field, ValidationError
@@ -126,6 +126,17 @@ class ObsConfig(BaseModel):
     camera_input: str = Field(default="", max_length=200)
 
 
+class AudioConfig(BaseModel):
+    """Where the LIVE voice plays. "obs": the OBS Media Source obs.voice_input (the video is lowered while it
+    speaks). "device": straight to a Windows output, e.g. VB-CABLE "CABLE Input", for PCs that run TikTok LIVE
+    Studio without OBS; TikTok takes "CABLE Output" as its microphone."""
+    voice_output: Literal["obs", "device"] = "obs"
+    # Device names as Windows shows them; "" is the Windows default output.
+    device: str = Field(default="", max_length=200)
+    # Optional second device (headphones) playing the same voice for the operator; "" is none.
+    monitor_device: str = Field(default="", max_length=200)
+
+
 class MonitorConfig(BaseModel):
     """Same field names/limits as the Cloud `monitor_config` command payload."""
     interval_seconds: float = Field(default=240.0, ge=180, le=240)
@@ -164,10 +175,17 @@ class AgentConfig(BaseModel):
     version: int = CONFIG_VERSION
     cloud: CloudConfig = Field(default_factory=CloudConfig)
     obs: ObsConfig = Field(default_factory=ObsConfig)
+    audio: AudioConfig = Field(default_factory=AudioConfig)
     monitor: MonitorConfig = Field(default_factory=MonitorConfig)
     agent: AgentOptions = Field(default_factory=AgentOptions)
     timeline: TimelineConfig = Field(default_factory=TimelineConfig)
     overlay: OverlayConfig = Field(default_factory=OverlayConfig)
+
+
+def obs_free(config: "AgentConfig") -> bool:
+    """This PC runs TikTok LIVE Studio without OBS: the voice goes to a sound device and the video clock is counted
+    by obs/virtual.py instead of read from OBS."""
+    return config.audio.voice_output == "device"
 
 
 class ConfigError(ValueError):

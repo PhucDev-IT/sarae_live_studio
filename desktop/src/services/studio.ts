@@ -122,8 +122,19 @@ export interface LiveOverlayStatus {
   error: { code?: string; message: string } | null
   source_name: string
 }
+/** Where the LIVE voice plays: OBS, or a sound device (VB-CABLE) when TikTok LIVE Studio runs without OBS. */
+export interface AudioOutput {
+  voice_output: 'obs' | 'device'
+  device: string
+  monitor_device: string
+  devices: string[]
+  cable_device: string | null
+  error: string | null
+}
 export interface ObsStatus {
   connected: boolean
+  /** No OBS on this PC: Studio counts the video clock itself (TikTok LIVE Studio plays the video). */
+  virtual?: boolean
   state: string
   error: { code: string; message: string } | null
   obs_version: string | null
@@ -207,6 +218,8 @@ export interface TikTokStatus {
   last_error: string
   syncing: boolean
   account: TikTokAccount | null
+  /** Variant reading after a sync: product pages read one by one in the background. */
+  details?: { running: boolean; done: number; total: number; failed: number; stopped: string }
 }
 
 export interface TikTokSyncResult { created: number; updated: number; missing: number; total: number; account: TikTokAccount }
@@ -437,6 +450,10 @@ export const studioClient = {
   livePins: (real: boolean) => request<LiveStatus>('studio.live.pins', { real }),
   replies: (method: 'status' | 'chat_stop' | 'stop_voice' | 'voices' | 'voices_start') => request<ReplyDeskStatus>(`studio.replies.${method}`),
   repliesConfigure: (input: Partial<ReplySettings>) => request<ReplyDeskStatus>('studio.replies.configure', { ...input }),
+  audioOutput: () => request<AudioOutput>('studio.replies.audio'),
+  audioConfigure: (input: Partial<Pick<AudioOutput, 'voice_output' | 'device' | 'monitor_device'>>) => request<AudioOutput>('studio.replies.audio_configure', { ...input }),
+  /** Plays one test sentence on these devices without saving them. */
+  audioTest: (device: string, monitorDevice: string) => request<AudioOutput>('studio.replies.audio_test', { device, monitor_device: monitorDevice }),
   repliesChatStart: (username?: string) => request<ReplyDeskStatus>('studio.replies.chat_start', username ? { username } : {}),
   repliesSimulate: (comment: string, username?: string) => request<{ entry: ReplyEntry }>('studio.replies.simulate', { comment, ...(username ? { username } : {}) }),
   replyAction: (action: 'speak' | 'send_comment' | 'cancel' | 'dismiss' | 'edit' | 'hold', id: number, text?: string) => request<{ entry: ReplyEntry }>(`studio.replies.${action}`, { id, ...(text !== undefined ? { text } : {}) }),

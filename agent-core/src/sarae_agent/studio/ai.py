@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import base64
 import json
+import random
 import re
 import threading
 import time
@@ -117,13 +118,58 @@ def validate_config(params: dict, current: dict) -> dict:
 def product_prompt_context(product: dict | None) -> dict | None:
     if product is None:
         return None
-    money = lambda value: None if value is None else f"{int(value):,}".replace(",", ".") + "đ"  # noqa: E731
     stock = product.get("stock_num")
-    return {"ten": product["name"], "gia_ban": money(product.get("price")),
-            "gia_goc": money(product.get("origin_price")) if (product.get("origin_price") or 0) > (product.get("price") or 0) else None,
-            "ton_kho": None if stock is None else ("hết hàng" if stock == 0 else f"còn {stock}"),
-            "danh_muc": product.get("category") or None, "mo_ta": (product.get("description") or "")[:3000] or None,
-            "thong_tin": _size_facts(product.get("facts"))}
+    context = {"ten": product["name"], "gia_ban": _money(product.get("price")),
+               "gia_goc": _money(product.get("origin_price")) if (product.get("origin_price") or 0) > (product.get("price") or 0) else None,
+               "ton_kho": _stock(stock),
+               "danh_muc": product.get("category") or None, "mo_ta": (product.get("description") or "")[:3000] or None,
+               "thong_tin": _size_facts(product.get("facts"))}
+    variants = _variant_rows(product.get("variants"))
+    if variants:
+        # Price of what can be bought now; when every variant is out of stock, of all of them.
+        buyable = [v for v in variants if v["stock"] != 0] or variants
+        prices = {v["sale"] for v in buyable if v["sale"]}
+        rows = []
+        for v in variants[:MAX_VARIANTS]:
+            row = {"mau": v["color"], "size": v["size"], "ton_kho": _stock(v["stock"])}
+            if len(prices) > 1:
+                row["gia_ban"] = _money(v["sale"])
+                row["gia_goc"] = _money(v["listed"]) if (v["listed"] or 0) > (v["sale"] or 0) else None
+            rows.append({key: value for key, value in row.items() if value is not None})
+        context["bien_the"] = rows
+        if len(prices) > 1:
+            # Variants priced differently: one price (often the cheap bait variant) is never the product's price.
+            context["gia_ban"] = context["gia_goc"] = None
+            context["khoang_gia"] = f"{_money(min(prices))} - {_money(max(prices))}"
+    return context
+
+
+MAX_VARIANTS = 40
+PRICE_STYLES = ("khoang_gia", "hoi_lai", "ca_hai")
+
+
+def _money(value) -> str | None:
+    return None if value is None else f"{int(value):,}".replace(",", ".") + "đ"
+
+
+def _stock(stock) -> str | None:
+    return None if stock is None else ("hết hàng" if stock == 0 else f"còn {stock}")
+
+
+def _variant_rows(variants) -> list[dict]:
+    """TikTok SKUs as read from the product page: colour, size, selling and listed price, stock."""
+    number = lambda value: value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None  # noqa: E731
+    rows = []
+    for v in variants if isinstance(variants, list) else []:
+        if not isinstance(v, dict):
+            continue
+        sale, listed = number(v.get("sale_price")), number(v.get("price"))
+        stock = v.get("stock") if isinstance(v.get("stock"), int) and not isinstance(v.get("stock"), bool) else None
+        color = str(v.get("color") or "").strip()[:40] or None
+        size = str(v.get("size") or "").strip()[:20] or None
+        if color or size or sale or listed:
+            rows.append({"color": color, "size": size, "sale": sale or listed, "listed": listed, "stock": stock})
+    return rows
 
 
 def _size_facts(facts):
@@ -152,12 +198,16 @@ def product_brief(product: dict, *, on_air_today: bool) -> dict:
     context = product_prompt_context(product)
     facts = context["thong_tin"] if isinstance(context.get("thong_tin"), dict) else {}
     sizes = [row.get("size") for row in facts.get("sizes") or [] if isinstance(row, dict) and row.get("size")]
-    return {"ten": context["ten"], "gia_ban": context["gia_ban"], "ton_kho": context["ton_kho"],
-            "mau": facts.get("colors") or None, "size": sizes or None, "co_trong_buoi_live_hom_nay": on_air_today}
+    brief = {"ten": context["ten"], "gia_ban": context["gia_ban"], "ton_kho": context["ton_kho"],
+             "mau": facts.get("colors") or None, "size": sizes or None, "co_trong_buoi_live_hom_nay": on_air_today}
+    if context.get("khoang_gia"):
+        brief["khoang_gia"] = context["khoang_gia"]
+    return brief
 
 
 def reply_prompt(comment: str, username: str, product: dict | None, *, shop: dict | None = None,
-                 history: list[dict] | None = None, others: list[dict] | None = None) -> tuple[str, str]:
+                 history: list[dict] | None = None, others: list[dict] | None = None,
+                 price_style: str | None = None) -> tuple[str, str]:
     system = (
         "Bạn là trợ lý chốt đơn của một shop bán hàng trên TikTok LIVE, trả lời bằng tiếng Việt có dấu.\n"
         "Quy tắc:\n"
@@ -173,7 +223,14 @@ def reply_prompt(comment: str, username: str, product: dict | None, *, shop: dic
         "4. Câu trả lời ngắn, tự nhiên như người bán đang LIVE: tối đa 2 câu, dưới 220 ký tự, xưng 'shop', gọi khách là 'mình', không dùng 'bạn'; "
         "KHÔNG tự viết tên khách vào câu (app tự gọi tên khi đọc).\n"
         "4b. Khách hỏi giảm giá, khuyến mãi, sale: PRODUCT có cả gia_goc và gia_ban thì nói giá đang bán so với giá gốc "
-        "(ví dụ 'Mẫu này đang giảm từ 289k còn 179k ạ.'); chỉ có gia_ban thì nói giá đang bán, không bịa thêm ưu đãi.\n"
+        "(ví dụ 'Mẫu này đang giảm từ 289k còn 179k ạ.'); chỉ có gia_ban thì nói giá đang bán, không bịa thêm ưu đãi. "
+        "Có bien_the thì dùng gia_goc và gia_ban của đúng biến thể khách hỏi.\n"
+        "4c. PRODUCT.bien_the là từng biến thể đang bán (mau, size, gia_ban, gia_goc, ton_kho). Khách nói rõ màu/size thì "
+        "báo đúng giá và tồn kho của biến thể đó; biến thể 'hết hàng' thì nói hết và gợi ý biến thể còn hàng. "
+        "PRODUCT có khoang_gia nghĩa là các biến thể khác giá nhau: KHÔNG BAO GIỜ lấy giá một biến thể (nhất là giá rẻ nhất) "
+        "làm giá chung của mẫu. Khách hỏi giá mà chưa nói màu/size thì làm theo CACH_BAO_GIA_CHUNG: 'khoang_gia' = nói "
+        "khoảng giá (ví dụ 'Mẫu này từ 99k đến 189k tùy loại ạ.'); 'hoi_lai' = hỏi khách muốn màu/size nào để shop báo đúng "
+        "giá, không nêu số; 'ca_hai' = nói khoảng giá rồi hỏi khách chọn loại nào. needs_review = false.\n"
         "5. Tư vấn size theo bảng size trong PRODUCT (thong_tin.sizes). Khách chỉ cho cân nặng thì gợi ý size theo cân nặng "
         "luôn, không bắt hỏi chiều cao, không nói 'chưa xác định được'; needs_review = false. Cân nặng rơi vào 2 size thì nêu "
         "cả hai (size nhỏ nếu thích ôm, size lớn nếu thích rộng). Có cả chiều cao thì dùng cả hai; nếu hai số chỉ ra size khác "
@@ -210,7 +267,11 @@ def reply_prompt(comment: str, username: str, product: dict | None, *, shop: dic
         "Trả về một JSON object duy nhất: intent (một trong " + ", ".join(INTENTS) + "), reply, "
         "needs_review (boolean), reason (ngắn, nêu dữ kiện đã dùng hoặc còn thiếu)."
     )
-    data = {"COMMENT": comment, "USERNAME": username or None, "PRODUCT": product_prompt_context(product)}
+    context = product_prompt_context(product)
+    data = {"COMMENT": comment, "USERNAME": username or None, "PRODUCT": context}
+    if context and context.get("khoang_gia"):
+        # Varied on purpose: the same range said over and over sounds scripted on LIVE.
+        data["CACH_BAO_GIA_CHUNG"] = price_style if price_style in PRICE_STYLES else random.choice(PRICE_STYLES)
     if shop:
         data["SHOP"] = shop
     if history:

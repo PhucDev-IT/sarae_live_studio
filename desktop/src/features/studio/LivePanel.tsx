@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { AlertTriangle, ArrowDown, ArrowUp, Check, CircleStop, Film, FlaskConical, Layers, ListVideo, MonitorPlay, Pause, Pencil, Pin, PinOff, Play, Plus, Radio, Repeat, Settings2, SkipBack, SkipForward, Trash2, X } from 'lucide-react'
-import { studioClient, type LiveSession, type LiveStatus, type Media, type ObsStatus, type Product, type VideoOrder } from '../../services/studio'
+import { studioClient, type LiveSession, type AudioOutput, type LiveStatus, type Media, type ObsStatus, type Product, type VideoOrder } from '../../services/studio'
 import { clock } from './MarkerEditor'
 import { ReplyDesk } from './ReplyDesk'
 import { saveObsConnection } from './obsConnection'
+import { LiveModeFields } from './AudioOutputFields'
 import { broadcastPresentation, pinPresentation } from './livePresentation'
 import { EmptyState, ErrorNotice, Modal, errorMessage } from './ui'
 
@@ -73,7 +74,7 @@ export function LivePanel({ products, media, disabled, visible, onNotice }: Prop
     <div className="studio-page-heading">
       <div><h1>Phiên LIVE</h1><p>Phát video qua OBS; sản phẩm được ghim đúng lúc video giới thiệu nó.</p></div>
       <div className="studio-actions">
-        <button className={`studio-obs-chip ${obs?.connected ? 'ok' : 'off'}`} onClick={() => setObsOpen(true)} title="Cài đặt OBS"><MonitorPlay size={16} />{obs?.connected ? `OBS ${obs.obs_version ?? ''}`.trim() : 'OBS chưa kết nối'}<Settings2 size={14} /></button>
+        <button className={`studio-obs-chip ${obs?.connected ? 'ok' : 'off'}`} onClick={() => setObsOpen(true)} title="Cách phát LIVE: dùng OBS hoặc không dùng OBS"><MonitorPlay size={16} />{obs?.virtual ? 'Không dùng OBS' : obs?.connected ? `OBS ${obs.obs_version ?? ''}`.trim() : 'OBS chưa kết nối'}<Settings2 size={14} /></button>
         <button className="studio-button primary" disabled={disabled} onClick={() => setEditing('new')}><Plus size={17} />Tạo phiên</button>
       </div>
     </div>
@@ -266,8 +267,24 @@ function ObsSettings({ status, live, onClose, onChanged, onNotice }: { status: O
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [current, setCurrent] = useState(status)
+  const [audio, setAudio] = useState<AudioOutput | null>(null)
+  const [savedMode, setSavedMode] = useState<AudioOutput['voice_output'] | null>(null)
   const mounted = useRef(true)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+  useEffect(() => { studioClient.audioOutput().then(next => { if (mounted.current) { setAudio(next); setSavedMode(next.voice_output) } }).catch(cause => { if (mounted.current) setError(errorMessage(cause)) }) }, [])
+  const saveMode = async () => {
+    if (!audio || busy) return
+    setBusy('mode')
+    setError('')
+    try {
+      const next = await studioClient.audioConfigure({ voice_output: audio.voice_output, device: audio.device, monitor_device: audio.monitor_device })
+      const obsNext = await studioClient.obsStatus()
+      if (mounted.current) { setAudio(next); setSavedMode(next.voice_output); setCurrent(obsNext); onChanged(obsNext); onNotice(next.voice_output === 'device' ? 'Đã chuyển sang không dùng OBS.' : 'Đã chuyển sang dùng OBS.') }
+    } catch (cause) { if (mounted.current) setError(errorMessage(cause)) }
+    finally { if (mounted.current) setBusy('') }
+  }
+  const modeChanged = !!audio && (audio.voice_output !== savedMode)
+  const obsForm = savedMode === 'obs' && audio?.voice_output === 'obs'
   const run = async (key: string, action: () => Promise<ObsStatus>, message: string) => {
     if (busy) return
     setBusy(key)
@@ -296,7 +313,11 @@ function ObsSettings({ status, live, onClose, onChanged, onNotice }: { status: O
       }
     }, 'Đã lưu cài đặt OBS.')
   }
-  return <Modal title="Kết nối OBS" onClose={() => { if (!busy) onClose() }} wide><form className="studio-form" onSubmit={save}>
+  return <Modal title="Cách phát LIVE" onClose={() => { if (!busy) onClose() }} wide><form className="studio-form" onSubmit={event => { if (obsForm) save(event); else { event.preventDefault(); void saveMode() } }}>
+    {!audio ? <p className="studio-muted">Đang đọc cài đặt…</p> : <LiveModeFields audio={audio} disabled={live || !!busy} onChange={setAudio} onError={setError} />}
+    {live && !obsForm && <div className="studio-callout warning"><Radio size={16} /><span>Đang có phiên phát. Dừng phiên trước khi đổi cách phát.</span></div>}
+    {obsForm && <>
+    <h3 className="studio-subhead">Kết nối OBS</h3>
     <div className={`studio-obs-state ${current.connected ? 'ok' : 'off'}`}><MonitorPlay size={20} /><div className="studio-grow"><strong>{current.connected ? `Đã kết nối OBS ${current.obs_version ?? ''}` : 'Chưa kết nối OBS'}</strong><span>{current.connected ? (current.media_input_ok === false ? `Không thấy nguồn “${current.media_input}” trong OBS. Hãy tạo Media Source đúng tên này.` : 'OBS WebSocket đang trả lời.') : (current.error?.message ?? 'Bật OBS → Tools → WebSocket Server Settings, rồi bấm Kết nối.')}</span></div>
       {current.connected ? <button type="button" className="studio-button" disabled={!!busy || live} onClick={() => void run('disconnect', studioClient.obsDisconnect, 'Đã ngắt OBS.')}>Ngắt</button> : <button type="button" className="studio-button primary" disabled={!!busy} onClick={() => void run('connect', studioClient.obsConnect, 'Đã kết nối OBS.')}>{busy === 'connect' ? 'Đang kết nối…' : 'Kết nối'}</button>}</div>
     {live && <div className="studio-callout warning"><Radio size={16} /><span>Đang có phiên phát. Dừng phiên trước khi đổi cài đặt OBS.</span></div>}
@@ -314,7 +335,11 @@ function ObsSettings({ status, live, onClose, onChanged, onNotice }: { status: O
       <label className="studio-field">Nguồn B<input value={sourceB} placeholder={`${mediaInput} B`} disabled={live || !!busy} onChange={event => setSourceB(event.target.value)} /></label>
     </div>}
     <p className="studio-field-hint left">Studio chỉ điều khiển Media Source trong scene; không bật/tắt stream hay ghi hình của OBS.</p>
+    </>}
     {error && <ErrorNotice message={error} />}
-    <div className="studio-form-actions"><button type="button" className="studio-button" disabled={!!busy} onClick={onClose}>Đóng</button><button className="studio-button primary" disabled={live || !!busy || !host.trim() || !mediaInput.trim()}>{busy === 'save' ? 'Đang lưu…' : busy === 'save-connect' ? 'Đã lưu · đang kết nối…' : 'Lưu & kết nối'}</button></div>
+    <div className="studio-form-actions"><button type="button" className="studio-button" disabled={!!busy} onClick={onClose}>Đóng</button>
+      {obsForm
+        ? <button className="studio-button primary" disabled={live || !!busy || !host.trim() || !mediaInput.trim()}>{busy === 'save' ? 'Đang lưu…' : busy === 'save-connect' ? 'Đã lưu · đang kết nối…' : 'Lưu & kết nối'}</button>
+        : <button className="studio-button primary" disabled={live || !!busy || !audio}>{busy === 'mode' ? 'Đang lưu…' : modeChanged && audio?.voice_output === 'obs' ? 'Chuyển sang OBS' : 'Lưu cách phát'}</button>}</div>
   </form></Modal>
 }

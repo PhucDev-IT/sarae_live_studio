@@ -75,7 +75,8 @@ def run(args: argparse.Namespace) -> int:
         account = transport.account = StudioAccount(root, emit=transport.emit)
         account.live_running = transport.live_running
         tiktok = transport.tiktok = TikTokConnector(service, emit=transport.emit)
-        ai = transport.ai = StudioAI(service)
+        tiktok.live_running = transport.live_running
+        ai =transport.ai = StudioAI(service)
         live = transport.live = StudioLive(service, emit=transport.emit)
         live.tiktok = tiktok
         live.start_watchdog()

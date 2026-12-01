@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 import urllib.error
 import urllib.request
 from concurrent.futures import TimeoutError as FutureTimeout
@@ -22,6 +23,7 @@ from .service import StudioService
 log = logging.getLogger(__name__)
 IMAGE_HOST_SUFFIXES = (".ibyteimg.com", ".tiktokcdn.com", ".tiktokcdn-us.com", ".byteimg.com", ".tiktokcdn-eu.com")
 MAX_IMAGE_BYTES = 3 * 1024 * 1024
+DETAIL_GAP_SECONDS = 1.5
 
 
 def _image_url_allowed(url: str) -> bool:
@@ -79,6 +81,10 @@ class TikTokConnector:
         self._lock = threading.Lock()
         self._syncing = threading.Lock()
         self._thumbnails: threading.Thread | None = None
+        self._details: threading.Thread | None = None
+        self._details_progress = {"running": False, "done": 0, "total": 0, "failed": 0, "stopped": ""}
+        # Set by the runtime: product pages are never read while a LIVE plays (the pin queue must stay free).
+        self.live_running: Callable[[], bool] = lambda: False
 
     @property
     def profile_dir(self) -> Path:
@@ -114,7 +120,8 @@ class TikTokConnector:
                                                                  "login_open": False, "last_error": ""}
         return {"state": state.get("state", "idle"), "browser_open": bool(state.get("browser_open")),
                 "login_open": bool(state.get("login_open")), "last_error": state.get("last_error") or "",
-                "syncing": self._syncing.locked(), "account": self.service.tiktok_account()}
+                "syncing": self._syncing.locked(), "account": self.service.tiktok_account(),
+                "details": dict(self._details_progress)}
 
     def login(self, _params: dict | None = None) -> dict:
         self._call(lambda: self._get_browser().login_browser())
@@ -141,7 +148,56 @@ class TikTokConnector:
         finally:
             self._syncing.release()
         self._start_thumbnails()
+        self._start_details()
         return result
+
+    def _start_details(self) -> None:
+        """After a sync, read every synced product's page for its variants (colour, size, price, stock), one by one."""
+        browser = self._browser
+        if browser is None or not hasattr(browser, "read_product_detail"):
+            return
+        if self._details is not None and self._details.is_alive():
+            return  # the running pass picks up this sync's products too: it asks for the next job each time
+        self._details = threading.Thread(target=self._read_details, args=(browser,), name="studio-product-details",
+                                         daemon=True)
+        self._details.start()
+
+    def _read_details(self, browser) -> None:
+        failed: set[str] = set()
+        progress = self._details_progress
+        progress.update(running=True, done=0, failed=0, stopped="", total=len(self.service.detail_jobs()))
+        try:
+            while True:
+                if self.live_running():
+                    progress["stopped"] = "LIVE đang phát: tạm dừng đọc biến thể, đồng bộ lại sau khi kết thúc LIVE."
+                    return
+                jobs = [job for job in self.service.detail_jobs() if job["id"] not in failed]
+                if not jobs:
+                    return
+                progress["total"] = progress["done"] + progress["failed"] + len(jobs)
+                job = jobs[0]
+                with self._syncing:  # never alongside a sync or a manual "Lấy chi tiết"
+                    try:
+                        detail = self._call(lambda: browser.read_product_detail(job["tiktok_product_id"]))
+                    except StudioError as exc:
+                        if exc.code in ("TIKTOK_VERIFICATION", "TIKTOK_LOGIN_REQUIRED", "TIKTOK_NOT_CONNECTED"):
+                            progress["stopped"] = exc.message
+                            return
+                        failed.add(job["id"])
+                        progress["failed"] += 1
+                        log.warning("Could not read variants of product %s: %s", job["id"], exc.code)
+                        continue
+                    if self._browser is not browser:
+                        return
+                    self.service.set_setting("product_detail:" + job["id"], detail)
+                progress["done"] += 1
+                self.emit("studio.changed", {"method": "studio.tiktok.details"})
+                time.sleep(DETAIL_GAP_SECONDS)  # a pause between pages, like a person browsing
+        except Exception:  # noqa: BLE001 - a background pass never takes the core down
+            log.exception("Reading product variants stopped")
+            progress["stopped"] = "Dừng đọc biến thể do lỗi; bấm Đồng bộ để thử lại."
+        finally:
+            progress["running"] = False
 
     def chat_send(self, payload: dict) -> dict:
         """Post one reply in the open LIVE Console chat (never opens or navigates a browser)."""

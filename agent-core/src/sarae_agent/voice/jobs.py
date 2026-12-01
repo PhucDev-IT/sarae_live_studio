@@ -149,6 +149,7 @@ class JobVoiceMixin:
             audio, info = self._job_audio(item, item["tts"])
             self._job_event(item, "ready", **info, intro_failed=intro_failed)
             self._job_check(item)
+            out = self._playing_out = self._out  # one output for the whole utterance, even if the mode changes
             if item["duck"]:
                 self._duck()
             for path, clip_ref, clip_info in ([(intro, item["tts"]["intro"], intro_info)] if intro else []) + [(audio, item["tts"], info)]:
@@ -158,7 +159,7 @@ class JobVoiceMixin:
                 with self._cond:
                     # Serialize the final check/start with clear's generation change.
                     self._job_check(item)
-                    initial = self._obs.play_file(item["source"], str(path.resolve()), unmute=True)
+                    initial = out.play_file(item["source"], str(path.resolve()), unmute=True)
                 seen = initial.get("state") == "OBS_MEDIA_STATE_PLAYING"
                 if seen:
                     self._job_event(clip_item, "playing", **clip_info,
@@ -168,7 +169,7 @@ class JobVoiceMixin:
                 while self._clock() - started < self.MAX_SPEECH_SECONDS:
                     if self._interrupt.wait(self.POLL_SECONDS):
                         raise AgentError("TTS_CANCELLED", "Đã dừng giọng nói")
-                    state = self._obs.media_status(item["source"])
+                    state = out.media_status(item["source"])
                     if state.get("state") == "OBS_MEDIA_STATE_PLAYING" and not seen:
                         seen = True
                         self._job_event(clip_item, "playing", **clip_info,
@@ -180,7 +181,7 @@ class JobVoiceMixin:
                     elif state.get("state") == "OBS_MEDIA_STATE_ENDED" and seen:
                         break
                 else:
-                    self._obs.media_action(item["source"], "stop")
+                    out.media_action(item["source"], "stop")
                     raise AgentError("OBS_PLAYBACK_TIMEOUT", "OBS không xác nhận kết thúc phát")
                 if clip_ref is not item["tts"]:
                     self._job_event(clip_item, "played", **clip_info, observation="OBS media state")

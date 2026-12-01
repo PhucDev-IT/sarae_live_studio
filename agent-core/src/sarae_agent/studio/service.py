@@ -239,8 +239,33 @@ class StudioService:
         with self._lock:
             self._ensure_open()
             product = self._serialize_product(self._product(identifier(product_id, "product_id")))
-        return {key: product[key] for key in ("id", "name", "description", "price", "origin_price", "stock_num",
-                                              "category", "facts")}
+            detail = self.get_setting("product_detail:" + product["id"], {})
+        context = {key: product[key] for key in ("id", "name", "description", "price", "origin_price", "stock_num",
+                                                 "category", "facts")}
+        # Variants read from the TikTok product page (colour, size, price, stock), only for this TikTok product.
+        variants = detail.get("variants") if detail.get("product_id") == product.get("tiktok_product_id") else None
+        context["variants"] = [v for v in variants if isinstance(v, dict)] if isinstance(variants, list) else []
+        return context
+
+    def detail_jobs(self) -> list[dict]:
+        """Products of the latest TikTok sync whose variants were not read since that sync (oldest read first)."""
+        with self._lock:
+            self._ensure_open()
+            rows = self._storage.connection.execute(
+                """SELECT p.id, p.tiktok_product_id, p.last_synced_at, s.value AS detail FROM products p
+                   LEFT JOIN settings s ON s.key = 'product_detail:' || p.id
+                   WHERE p.tiktok_product_id IS NOT NULL AND p.last_synced_at = (SELECT MAX(last_synced_at) FROM products)
+                   ORDER BY p.name COLLATE NOCASE, p.id""").fetchall()
+        jobs = []
+        for row in rows:
+            try:
+                detail = json.loads(row["detail"]) if row["detail"] else {}
+            except ValueError:
+                detail = {}
+            read_at = detail.get("read_at") if isinstance(detail, dict) else None
+            if not isinstance(read_at, str) or read_at < row["last_synced_at"]:
+                jobs.append({"id": row["id"], "tiktok_product_id": row["tiktok_product_id"]})
+        return jobs
 
     def lineup(self, media_ids: list[str], *, exclude_id: str | None = None, limit: int = 20) -> dict:
         """Products a viewer may ask about besides the one on air (AI context, read-only).

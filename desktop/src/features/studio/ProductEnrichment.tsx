@@ -14,6 +14,26 @@ export function exportProducts(products: Product[], extra: Record<string, unknow
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
+const vnd = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND', maximumFractionDigits: 0 })
+
+/** The SKUs AI quotes prices and stock from; a cheaper variant shows up here instead of hiding behind one price. */
+function VariantTable({ variants, readAt }: { variants: ProductDetail['variants']; readAt: string }) {
+  const prices = new Set(variants.filter(v => v.stock !== 0).map(v => v.sale_price ?? v.price).filter(p => p !== null))
+  return <div className="studio-variants">
+    <p><strong>{variants.length} biến thể trên TikTok</strong>{prices.size > 1 && <span className="studio-tag honey">Khác giá: AI báo khoảng giá hoặc hỏi lại khách</span>}<small className="studio-muted">Đọc lúc {new Date(readAt).toLocaleString('vi-VN')}</small></p>
+    <div className="studio-table-wrap"><table className="studio-table"><thead><tr><th>Màu</th><th>Size</th><th>Giá bán</th><th>Tồn kho</th></tr></thead><tbody>
+      {variants.map((v, index) => {
+        const sale = v.sale_price ?? v.price
+        return <tr key={index}>
+          <td>{v.color || '—'}</td><td>{v.size || '—'}</td>
+          <td className="studio-nowrap">{sale === null ? '—' : <span className="studio-price"><strong>{vnd.format(sale)}</strong>{v.price !== null && v.price > sale && <s>{vnd.format(v.price)}</s>}</span>}</td>
+          <td className="studio-nowrap">{v.stock === null ? '—' : v.stock === 0 ? <span className="studio-tag warning">Hết hàng</span> : `Còn ${v.stock.toLocaleString('vi-VN')}`}</td>
+        </tr>
+      })}
+    </tbody></table></div>
+  </div>
+}
+
 async function readImage(file: File): Promise<string> {
   if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 20 * 1024 * 1024) throw new Error('Chọn ảnh JPEG, PNG hoặc WebP, tối đa 20 MB mỗi ảnh.')
   const bitmap = await createImageBitmap(file)
@@ -105,6 +125,7 @@ export function ProductEnrichment({ product, description, facts, busy, disabled,
     </div>
     <label className="studio-enrichment-option"><input type="checkbox" checked={replace} disabled={busy} onChange={event => setReplace(event.target.checked)} />Cho phép thay nội dung đã có bằng dữ kiện đọc được</label>
     <p className="studio-muted">AI dùng nhà cung cấp đã cấu hình trong Trợ lý AI. Nội dung và ảnh được gửi khi bấm Phân tích; model cần hỗ trợ ảnh. Dữ kiện chưa rõ được để trống.</p>
+    {detail && detail.variants.length > 0 && <VariantTable variants={detail.variants} readAt={detail.read_at} />}
     {detail && <details><summary>Chi tiết đã đọc · {detail.colors.length} màu · {detail.sizes.length} size · {detail.images.length} ảnh{detail.incomplete ? ' · chưa đầy đủ' : ''}</summary><p className="studio-enrichment-description">{detail.description || 'Chưa đọc được mô tả.'}</p>{detail.attributes.length > 0 && <dl>{detail.attributes.map((item, i) => <div key={i}><dt>{item.name}</dt><dd>{item.value}</dd></div>)}</dl>}<p className="studio-muted">{new Date(detail.read_at).toLocaleString('vi-VN')}</p></details>}
     {message && <p role="status" className="studio-enrichment-message">{message}</p>}
     {((analysis?.warnings.length ?? 0) > 0 || mergeWarnings.length > 0) && <ul className="studio-enrichment-warnings">{[...(analysis?.warnings ?? []), ...mergeWarnings].map((warning, index) => <li key={index}>{warning}</li>)}</ul>}

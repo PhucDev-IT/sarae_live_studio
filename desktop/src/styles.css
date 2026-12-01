@@ -594,6 +594,10 @@ button { touch-action: manipulation; }
 .studio-enrichment-images img { width: 72px; height: 72px; object-fit: contain; background: white; border: 1px solid #e6d9ca; border-radius: 6px; }
 .studio-enrichment-images button { position: absolute; top: -5px; right: -5px; border: 1px solid #ddd; background: white; border-radius: 50%; padding: 2px; display: flex; }
 .studio-enrichment summary { cursor: pointer; font-size: 12px; color: #8b6448; }
+.studio-variants > p { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 6px; font-size: 13px; }
+.studio-variants > p small { margin-left: auto; }
+.studio-variants .studio-table-wrap { max-height: 240px; overflow: auto; }
+.studio-variants .studio-table { font-size: 12px; }
 .studio-enrichment-description { white-space: pre-wrap; max-height: 180px; overflow: auto; font-size: 12px; line-height: 1.6; }
 .studio-enrichment dl { font-size: 12px; }
 .studio-enrichment dl > div { display: flex; gap: 12px; margin: 6px 0; }

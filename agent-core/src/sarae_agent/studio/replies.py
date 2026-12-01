@@ -788,6 +788,76 @@ class ReplyDesk:
         self._changed()
         return {"entry": self._public(entry)}
 
+    # --- voice output (OBS or a sound device such as VB-CABLE) -------------------------------
+    def audio(self, params: dict | None = None) -> dict:
+        """Where the voice plays and the output devices Windows has now."""
+        if params:
+            raise StudioError("VALIDATION_ERROR", "Unexpected parameters.")
+        from sarae_agent.voice.local_audio import list_playback_devices
+        cfg = self.live.config.get().audio
+        try:
+            devices, error = [d["name"] for d in list_playback_devices()], None
+        except AgentError as exc:
+            devices, error = [], exc.message
+        except Exception as exc:  # noqa: BLE001 - no sound backend: the OBS path still works
+            devices, error = [], f"Không đọc được danh sách thiết bị âm thanh: {exc}"[:200]
+        cable = next((name for name in devices if "cable input" in name.casefold()), None)
+        return {"voice_output": cfg.voice_output, "device": cfg.device, "monitor_device": cfg.monitor_device,
+                "devices": devices, "cable_device": cable, "error": error}
+
+    def audio_configure(self, params: dict) -> dict:
+        unknown = set(params) - {"voice_output", "device", "monitor_device"}
+        if unknown:
+            raise StudioError("VALIDATION_ERROR", "Unexpected parameters.", {"fields": sorted(map(str, unknown))})
+        if "voice_output" in params and params["voice_output"] not in ("obs", "device"):
+            raise StudioError("VALIDATION_ERROR", "Đường phát giọng không hợp lệ.", {"field": "voice_output"})
+        for key in ("device", "monitor_device"):
+            if key in params and (not isinstance(params[key], str) or len(params[key]) > 200):
+                raise StudioError("VALIDATION_ERROR", "Tên thiết bị âm thanh không hợp lệ.", {"field": key})
+        before = self.live.config.get().audio.voice_output
+        switching = params.get("voice_output", before) != before
+        if switching and self.live.engine.active:
+            raise StudioError("SESSION_LIVE", "Dừng phiên LIVE trước khi đổi giữa OBS và không dùng OBS.")
+        try:
+            self.live.config.update({"audio": {key: params[key] for key in params}})
+        except Exception as exc:  # noqa: BLE001 - ConfigError names the field
+            raise StudioError("VALIDATION_ERROR", f"Cài đặt âm thanh không hợp lệ: {str(exc)[:160]}") from exc
+        if switching:  # the video clock now comes from OBS, or from VirtualObs: reconnect and reload the engine
+            self.live.obs.reconnect_later()
+            engine = self.live.engine
+            engine.config = engine.store.load()
+            engine.dual_mode = engine.config.dual_mode
+            self.live.obs_status()  # without OBS: the stand-in clock connects now, so the LIVE panel shows ready
+        return self.audio()
+
+    def audio_test(self, params: dict | None = None) -> dict:
+        """One short sentence on the devices chosen in the settings (not saved yet), so the operator can check
+        TikTok hears it. Plays apart from the LIVE voice queue and never changes the saved settings."""
+        params = params or {}
+        unknown = set(params) - {"device", "monitor_device"}
+        if unknown:
+            raise StudioError("VALIDATION_ERROR", "Unexpected parameters.", {"fields": sorted(map(str, unknown))})
+        cfg = self.live.config.get().audio
+        targets = tuple(params.get(key, getattr(cfg, key)) for key in ("device", "monitor_device"))
+        if not all(isinstance(name, str) and len(name) <= 200 for name in targets):
+            raise StudioError("VALIDATION_ERROR", "Tên thiết bị âm thanh không hợp lệ.")
+        from sarae_agent.voice.local_audio import LocalAudioPlayer
+        settings = self.settings()
+        voice = settings["voice"] if settings["voice"] in VOICES else VOICES[0]
+        path = self._agent(lambda: self.voice._audio("Xin chào, đây là giọng đọc thử của Sarae.", voice,
+                                                      settings["rate"]))
+        player = LocalAudioPlayer(self.live.config)
+        self._agent(lambda: player.play_file("test", str(path), targets=targets))
+
+        def wait_end():  # the player closes the devices when it sees the end
+            end = time.monotonic() + 15
+            while time.monotonic() < end and player.media_status("test")["state"] == "OBS_MEDIA_STATE_PLAYING":
+                time.sleep(0.1)
+            player.close()
+
+        threading.Thread(target=wait_end, name="studio-audio-test", daemon=True).start()
+        return self.audio()
+
     def stop_voice(self, params: dict | None = None) -> dict:
         if self._voice is not None:
             self._agent(self._voice.clear)

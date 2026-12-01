@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { CheckCircle2, Download, Film, LogIn, Package, Pencil, PlugZap, RefreshCw, Search, ShoppingBag, Sparkles, Trash2 } from 'lucide-react'
 import { studioClient, type Media, type Product, type ProductFacts, type TikTokStatus } from '../../services/studio'
 import { FactsEditor, factsProblem } from './FactsEditor'
@@ -165,6 +165,20 @@ function TikTokCard({ status, disabled, onStatus, onRefresh, onNotice }: { statu
   const [error, setError] = useState('')
   const account = status?.account
   const ready = Boolean(status?.browser_open && status.state === 'ready')
+  useEffect(() => {
+    if (disabled || busy || (!status?.browser_open && !status?.login_open)) return
+    let cancelled = false
+    let timer: ReturnType<typeof setTimeout>
+    const poll = async () => {
+      try {
+        const next = await studioClient.tiktokStatus()
+        if (!cancelled) onStatus(next)
+      } catch { /* Connection banner covers core loss. */ }
+      if (!cancelled) timer = setTimeout(() => void poll(), 2000)
+    }
+    timer = setTimeout(() => void poll(), 2000)
+    return () => { cancelled = true; clearTimeout(timer) }
+  }, [disabled, busy, status?.browser_open, status?.login_open, onStatus])
   const run = async (action: 'login' | 'connect' | 'sync') => {
     if (busy || disabled) return
     setBusy(action)
@@ -183,15 +197,16 @@ function TikTokCard({ status, disabled, onStatus, onRefresh, onNotice }: { statu
       try { onStatus(await studioClient.tiktokStatus()) } catch { /* Connection banner covers core loss. */ }
     } finally { setBusy('') }
   }
+  const openConsole = <button className="studio-button" disabled={disabled || !!busy || status?.syncing} onClick={() => void run('connect')}><PlugZap size={16} />{busy === 'connect' ? 'Đang mở Chrome…' : 'Mở TikTok Console'}</button>
   let step: { title: string; body: string; actions: ReactNode }
   if (status?.login_open) {
     step = { title: 'Đăng nhập trong cửa sổ Chrome vừa mở', body: 'Đăng nhập tài khoản TikTok Shop, mở LIVE Console, rồi quay lại đây bấm Tiếp tục. Studio sẽ tự đóng cửa sổ đăng nhập.', actions: <button className="studio-button primary" disabled={disabled || !!busy} onClick={() => void run('connect')}><PlugZap size={16} />{busy === 'connect' ? 'Đang kết nối…' : 'Tiếp tục'}</button> }
   } else if (ready) {
-    step = { title: 'Đã kết nối TikTok LIVE Console', body: 'Đồng bộ sẽ tải lại LIVE Console để đọc giỏ hàng mới nhất. Mô tả, video và người giới thiệu bạn đã gắn được giữ nguyên.', actions: <button className="studio-button primary" disabled={disabled || !!busy || status?.syncing} onClick={() => void run('sync')}><RefreshCw size={16} className={busy === 'sync' ? 'studio-spin' : ''} />{busy === 'sync' ? 'Đang đồng bộ…' : 'Đồng bộ sản phẩm'}</button> }
+    step = { title: 'Đã kết nối TikTok LIVE Console', body: 'Đồng bộ sẽ tải lại LIVE Console để đọc giỏ hàng mới nhất. Mô tả, video và người giới thiệu bạn đã gắn được giữ nguyên.', actions: <>{openConsole}<button className="studio-button primary" disabled={disabled || !!busy || status?.syncing} onClick={() => void run('sync')}><RefreshCw size={16} className={busy === 'sync' ? 'studio-spin' : ''} />{busy === 'sync' ? 'Đang đồng bộ…' : 'Đồng bộ sản phẩm'}</button></> }
   } else if (status?.browser_open && status.state === 'login_required') {
-    step = { title: 'Phiên TikTok đã hết hạn', body: 'Đăng nhập lại trong Chrome của Studio để tiếp tục đồng bộ.', actions: <button className="studio-button primary" disabled={disabled || !!busy} onClick={() => void run('login')}><LogIn size={16} />Đăng nhập lại</button> }
+    step = { title: 'Phiên TikTok đã hết hạn', body: 'Đăng nhập lại trong Chrome của Studio để tiếp tục đồng bộ.', actions: <>{openConsole}<button className="studio-button primary" disabled={disabled || !!busy} onClick={() => void run('login')}><LogIn size={16} />Đăng nhập lại</button></> }
   } else {
-    step = { title: account ? 'Kết nối lại để đồng bộ' : 'Kết nối TikTok LIVE Console', body: account ? 'Chrome của Studio đã lưu phiên đăng nhập. Bấm Kết nối để mở lại LIVE Console.' : 'Studio mở một cửa sổ Chrome riêng để bạn tự đăng nhập. Mật khẩu và cookie chỉ nằm trong hồ sơ Chrome trên máy này.', actions: <>{account && <button className="studio-button primary" disabled={disabled || !!busy} onClick={() => void run('connect')}><PlugZap size={16} />{busy === 'connect' ? 'Đang mở Chrome…' : 'Kết nối'}</button>}<button className={`studio-button${account ? '' : ' primary'}`} disabled={disabled || !!busy} onClick={() => void run('login')}><LogIn size={16} />{account ? 'Đăng nhập tài khoản khác' : 'Mở Chrome đăng nhập'}</button></> }
+    step = { title: account ? 'Kết nối lại để đồng bộ' : 'Kết nối TikTok LIVE Console', body: account ? 'Chrome của Studio đã lưu phiên đăng nhập. Bấm Mở TikTok Console để kết nối lại.' : 'Studio mở một cửa sổ Chrome riêng để bạn tự đăng nhập. Mật khẩu và cookie chỉ nằm trong hồ sơ Chrome trên máy này.', actions: <>{openConsole}<button className={`studio-button${account ? '' : ' primary'}`} disabled={disabled || !!busy} onClick={() => void run('login')}><LogIn size={16} />{account ? 'Đăng nhập tài khoản khác' : 'Mở Chrome đăng nhập'}</button></> }
   }
   return <section className={`studio-tiktok-card${ready ? ' ready' : ''}`} aria-live="polite">
     <div className="studio-tiktok-mark" aria-hidden="true"><TikTokGlyph /></div>
@@ -199,6 +214,9 @@ function TikTokCard({ status, disabled, onStatus, onRefresh, onNotice }: { statu
       <div className="studio-tiktok-title"><strong>{step.title}</strong>{ready && <CheckCircle2 size={16} />}</div>
       <p>{step.body}</p>
       {account && <p className="studio-tiktok-account">Tài khoản <b>{account.nick_name || account.user_name || account.user_id}</b> · {account.product_count.toLocaleString('vi-VN')} sản phẩm · đồng bộ lúc {dateTime.format(new Date(account.last_synced_at))}</p>}
+      {status?.details?.running && <p className="studio-tiktok-account" role="status">Đang đọc biến thể (màu, size, giá, tồn kho) {status.details.done}/{status.details.total} sản phẩm…</p>}
+      {status?.details && !status.details.running && status.details.stopped && <p className="studio-tiktok-account">{status.details.stopped}</p>}
+      {status?.details && !status.details.running && !status.details.stopped && status.details.failed > 0 && <p className="studio-tiktok-account">Không đọc được biến thể của {status.details.failed} sản phẩm; bấm Đồng bộ để thử lại.</p>}
       {error && <ErrorNotice message={error} />}
     </div>
     <div className="studio-tiktok-actions">{step.actions}</div>

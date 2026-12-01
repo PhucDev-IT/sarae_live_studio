@@ -39,6 +39,7 @@ METHODS = (
     "studio.replies.simulate", "studio.replies.speak", "studio.replies.send_comment", "studio.replies.cancel",
     "studio.replies.edit", "studio.replies.hold",
     "studio.replies.dismiss", "studio.replies.stop_voice", "studio.replies.voices", "studio.replies.voices_start",
+    "studio.replies.audio", "studio.replies.audio_configure", "studio.replies.audio_test",
     "studio.account.status", "studio.account.activate", "studio.account.check", "studio.account.deactivate",
 )
 ACCOUNT_METHODS = {name: name.rsplit(".", 1)[-1] for name in METHODS if name.startswith("studio.account.")}

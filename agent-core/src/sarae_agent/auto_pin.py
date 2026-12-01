@@ -43,6 +43,7 @@ SYNC_SETTLE_MS = 5000
 CONSOLE_NOT_READY = "TikTok chưa trả danh sách sản phẩm (trang tải chậm hoặc giỏ LIVE trống). Đợi trang hiện đủ sản phẩm rồi bấm Đồng bộ lại"
 RELOGIN = "TikTok yêu cầu đăng nhập lại: dùng bước 1 (Đăng nhập TikTok bằng Chrome thường)"
 LOGIN_CHROME_OPEN = "Chrome đăng nhập vẫn đang mở: bấm \"Đã đăng nhập xong\" hoặc đóng cửa sổ Chrome đó trước"
+BROWSER_CLOSED = "TikTok LIVE Console đã đóng. Bấm Mở TikTok Console để kết nối lại."
 MAX_PRODUCTS = 100
 CHAT_WAIT_SECONDS = 60  # a chat command queued behind a long sync gives up (and is cancelled) after this
 PIN_BUTTON = "button.pc_pin_product_pin"
@@ -220,6 +221,18 @@ class AccountMismatch(RuntimeError):
 
 class LoginRequired(RuntimeError):
     """The console sent the controlled browser to a login or verification page."""
+
+
+class BrowserClosed(RuntimeError):
+    """The controlled Console tab or its browser has closed."""
+
+
+def _is_closed_error(exc: Exception) -> bool:
+    return isinstance(exc, BrowserClosed) or any(message in str(exc) for message in (
+        "Target page, context or browser has been closed",
+        "Playwright connection closed",
+        "Event loop is closed! Is Playwright already stopped?",
+    ))
 
 
 def _first_amount(text: str) -> str:
@@ -443,8 +456,10 @@ class AutoPinService:
 
     def _console_page(self):
         page = self._page
-        if self._context is None or page is None or page.is_closed():
+        if self._context is None or page is None:
             raise RuntimeError("LIVE Console chưa mở trên Chrome điều khiển")
+        if page.is_closed():
+            raise BrowserClosed(BROWSER_CLOSED)
         if needs_login(page.url):
             raise LoginRequired(RELOGIN)
         if urlsplit(page.url).hostname not in LIVE_ORIGINS:
@@ -778,6 +793,24 @@ class AutoPinService:
         self._playwright = None
         self._page = None
         self._observed_pages.clear()
+        self._account_profile = None
+        self._network_products = None
+
+    def _browser_closed(self) -> None:
+        self._enabled = False
+        self._state = "attention"
+        self._last_error = BROWSER_CLOSED
+        self._drop_context()
+
+    def _poll_browser(self) -> None:
+        """Pump Playwright events on its owning thread, including while no command is queued."""
+        if self._context is None or self._page is None:
+            return
+        if self._page.is_closed():
+            raise BrowserClosed(BROWSER_CLOSED)
+        self._page.wait_for_timeout(1)
+        if self._page.is_closed():
+            raise BrowserClosed(BROWSER_CLOSED)
 
     def _landed(self) -> None:
         if self._page is not None and needs_login(self._page.url):
@@ -868,12 +901,17 @@ class AutoPinService:
                     self._page = pages[0] if pages else self._context.new_page()
                 self._attach_response_listener(self._page)
                 self._page.goto(url, wait_until="domcontentloaded", timeout=30000)
-            except Exception:
-                # A closed Chrome context cannot be reused.
+                self._page.bring_to_front()
+            except Exception as exc:
+                closed = ((self._page is not None and self._page.is_closed())
+                          or _is_closed_error(exc))
                 self._drop_context()
-                raise RuntimeError("Chrome đã đóng hoặc trang bị ngắt khi điều hướng; hãy bấm lại Bắt đầu")
-            self._landed()
-            return self.status()
+                if not closed:
+                    raise RuntimeError("Không mở được TikTok LIVE Console; hãy bấm Mở TikTok Console để thử lại") from exc
+                # Reconnect in this same click if Chrome closed before the idle poll noticed it.
+            else:
+                self._landed()
+                return self.status()
         try:
             from playwright.sync_api import sync_playwright
         except ImportError as exc:
@@ -887,6 +925,7 @@ class AutoPinService:
             self._page = self._context.pages[0] if self._context.pages else self._context.new_page()
             self._attach_response_listener(self._page)
             self._page.goto(url, wait_until="domcontentloaded", timeout=30000)
+            self._page.bring_to_front()
         except Exception as exc:
             self._drop_context()
             self._last_error = str(exc)[:300]
@@ -924,6 +963,8 @@ class AutoPinService:
         page=self._page
         if self._context is None or page is None:
             raise RuntimeError("Chưa mở Chrome điều khiển: đăng nhập rồi bấm đồng bộ")
+        if page.is_closed():
+            raise BrowserClosed(BROWSER_CLOSED)
         if needs_login(page.url):
             self._state = "login_required"
             raise LoginRequired(RELOGIN)
@@ -1020,6 +1061,8 @@ class AutoPinService:
         page = self._page
         if page is None:
             raise RuntimeError("Chưa mở Chrome điều khiển")
+        if page.is_closed():
+            raise BrowserClosed(BROWSER_CLOSED)
         if needs_login(page.url):
             raise LoginRequired(RELOGIN)
         if page.url.startswith("chrome://"):
@@ -1044,13 +1087,17 @@ class AutoPinService:
     def _run(self):
         next_pin = None
         while True:
-            timeout = max(0, next_pin - time.monotonic()) if next_pin is not None else None
+            timeout = min(0.5, max(0, next_pin - time.monotonic())) if next_pin is not None else 0.5
             try:
                 method, args, future = self._queue.get(timeout=timeout)
             except queue.Empty:
-                method, args, future = "tick", (), None
+                method = "tick" if next_pin is not None and time.monotonic() >= next_pin else "poll"
+                args, future = (), None
             try:
-                if method == "open":
+                if method == "poll":
+                    self._poll_browser()
+                    continue
+                elif method == "open":
                     result = self._open_on_worker(*args)
                 elif method == "scan":
                     result = self._scan_on_worker(*args)
@@ -1109,6 +1156,8 @@ class AutoPinService:
                         next_pin = None
                         log.warning("Auto Pin dừng: TikTok chuyển sang trang đăng nhập / xác minh")
                     except Exception as exc:  # noqa: BLE001
+                        if _is_closed_error(exc):
+                            raise
                         self._last_error = str(exc)[:300]
                         self._state = "attention"
                         self._enabled = False
@@ -1126,6 +1175,10 @@ class AutoPinService:
                 if method == "close":
                     return
             except Exception as exc:  # noqa: BLE001
+                if _is_closed_error(exc):
+                    self._browser_closed()
+                    next_pin = None
+                    exc = BrowserClosed(BROWSER_CLOSED)
                 if future:
                     future.set_exception(exc)
 

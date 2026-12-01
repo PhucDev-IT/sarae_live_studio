@@ -4,8 +4,9 @@ Sentences come from the Cloud (`tts_speak`, AI replies the Cloud already checked
 They wait in a short queue and a single worker speaks them in order:
   * a sentence older than its `ttl_seconds` is dropped, not spoken late (a viewer's question goes stale fast);
   * the MP3 is cached by provider, model, voice, settings, rate and text;
-  * it plays on the OBS input named in config.obs.voice_input (a Media Source with audio in the mixer), and the next
-    sentence starts only when OBS reports the previous one ended, so voices never overlap;
+  * it plays on the OBS input named in config.obs.voice_input (a Media Source with audio in the mixer), or, with
+    config.audio.voice_output = "device", straight to a Windows sound device (local_audio.py: VB-CABLE for TikTok LIVE
+    Studio without OBS). The next sentence starts only when the previous one ended, so voices never overlap;
   * an `intro` (viewer names, e.g. "Lan với Hoa ơi,") is spoken just before the sentence as its own file, so the
     sentence body - the same answer for many viewers - stays one cached file;
   * while the voice speaks, the video inputs are lowered by DUCK_DB and restored when the queue is empty. The levels
@@ -29,6 +30,7 @@ from typing import Callable
 from sarae_agent.config import ConfigStore, paths
 from sarae_agent.errors import AgentError
 from sarae_agent.obs.controller import ENDED_STATES, ObsController
+from sarae_agent.voice.local_audio import LocalAudioPlayer
 from sarae_agent.voice.providers import ProviderRegistry, default_registry
 
 log = logging.getLogger("sarae.voice")
@@ -71,10 +73,26 @@ class VoiceEngine(JobVoiceMixin):
         self._closed = False
         self._interrupt = threading.Event()
         self._ducked: dict[str, float] = {}
+        self._local: LocalAudioPlayer | None = None
+        self._playing_out = None  # the output of the sentence playing now (OBS or the sound device)
         self.current: dict | None = None
         self.last: dict | None = None
         self.stats = {"queued": 0, "spoken": 0, "expired": 0, "failed": 0, "cache_hits": 0, "cleared": 0,
                       "prepared": 0, "prepare_failed": 0}
+
+    # --- output ----------------------------------------------------------------------------
+    @property
+    def _device_output(self) -> bool:
+        return self._config.get().audio.voice_output == "device"
+
+    @property
+    def _out(self):
+        """Where sentences play: the OBS voice input, or a Windows sound device (VB-CABLE) when OBS is not used."""
+        if self._device_output:
+            if self._local is None:
+                self._local = LocalAudioPlayer(self._config)
+            return self._local
+        return self._obs
 
     # --- synthesis -----------------------------------------------------------------------
     def _spec(self, provider: str, model: str | None, voice: str, rate: int, settings: dict | None) -> dict:
@@ -271,7 +289,7 @@ class VoiceEngine(JobVoiceMixin):
         stopped = False
         if playing is not None:
             try:
-                self._obs.media_action(playing["source"], "stop")
+                (self._playing_out or self._out).media_action(playing["source"], "stop")
                 stopped = True
             except AgentError as exc:
                 log.warning("Không dừng được nguồn giọng nói: %s", exc.message)
@@ -282,7 +300,7 @@ class VoiceEngine(JobVoiceMixin):
             speaking = " ".join(filter(None, (self.current["intro"], self.current["text"])))[:80] \
                 if self.current else None
             from sarae_agent import __version__
-            return {"version": __version__, "capabilities": {"providers": ["edge"] + (["omnivoice"] if self.job_provider else []), "tts_job": 1 if self.job_provider else 0, "audio_path": ["direct", "relay"]}, "queue": len(self._queue), "speaking": speaking, "ducked": bool(self._ducked),
+            return {"version": __version__, "capabilities": {"providers": ["edge"] + (["omnivoice"] if self.job_provider else []), "tts_job": 1 if self.job_provider else 0, "audio_path": ["direct", "relay"]}, "queue": len(self._queue), "speaking": speaking, "ducked": bool(self._ducked), "output": self._config.get().audio.voice_output,
                     "prepare_pending": len(self._prepare), "stats": dict(self.stats), "last": self.last}
 
     def close(self) -> None:
@@ -297,6 +315,8 @@ class VoiceEngine(JobVoiceMixin):
         for thread in threads:
             if thread is not None:
                 thread.join(timeout=3)
+        if self._local is not None:
+            self._local.close()
 
     # --- worker --------------------------------------------------------------------------
     def _ensure_worker(self) -> None:
@@ -360,6 +380,7 @@ class VoiceEngine(JobVoiceMixin):
         if item["provider"] == "omnivoice":
             self._job_play(item)
             return
+        out = self._playing_out = self._out  # one sentence plays, waits and stops on one output, even if the mode changes
         base = {"id": item["id"], "chars": _chars(item), "voice": item["voice"], "source": item["source"],
                 "provider": item["provider"], "model": item["model"]}
         if self._clock() > item["deadline"]:
@@ -388,18 +409,18 @@ class VoiceEngine(JobVoiceMixin):
                 self._duck()
             if intro_path is not None:  # names first, then the answer, on the same OBS input
                 started = self._clock()
-                self._obs.play_file(item["source"], str(intro_path.resolve()), unmute=True)
+                out.play_file(item["source"], str(intro_path.resolve()), unmute=True)
                 log.info("TTS OBS playback started provider=%s model=%s voice=%s intro=true",
                          item["provider"], item["model"], item["voice"])
-                self._wait_end(item["source"], item["intro"], item["rate"], started)
+                self._wait_end(item["source"], item["intro"], item["rate"], started, out)
                 if self._interrupt.is_set():
                     self.last = {**base, "status": "stopped"}
                     return
             started = self._clock()
-            media = self._obs.play_file(item["source"], str(path.resolve()), unmute=True)
+            media = out.play_file(item["source"], str(path.resolve()), unmute=True)
             log.info("TTS OBS playback started provider=%s model=%s voice=%s queue_latency_ms=%s",
                      item["provider"], item["model"], item["voice"], int((started - item["queued_at"]) * 1000))
-            self._wait_end(item["source"], item["text"], item["rate"], started)
+            self._wait_end(item["source"], item["text"], item["rate"], started, out)
             log.info("TTS OBS playback finished provider=%s model=%s voice=%s playback_ms=%s",
                      item["provider"], item["model"], item["voice"], int((self._clock() - started) * 1000))
             if self._interrupt.is_set():
@@ -408,7 +429,9 @@ class VoiceEngine(JobVoiceMixin):
             self.stats["spoken"] += 1
             self.last = {**base, "status": "spoken", "media_state": media.get("state"),
                          "duration_ms": int((self._clock() - item["queued_at"]) * 1000)}
-            log.info("Đã đọc TTS (%s ký tự) qua nguồn OBS '%s'", len(item["text"]), item["source"])
+            log.info("Đã đọc TTS (%s ký tự) qua %s", len(item["text"]),
+                     "thiết bị âm thanh" if self._local is not None and self._out is self._local
+                     else f"nguồn OBS '{item['source']}'")
         except AgentError as exc:
             self.stats["failed"] += 1
             self.last = {**base, "status": "failed", "code": exc.code, "message": exc.message}
@@ -418,7 +441,7 @@ class VoiceEngine(JobVoiceMixin):
             self.last = {**base, "status": "failed", "code": "TTS_FAILED", "message": f"{type(exc).__name__}: {exc}"[:200]}
             log.exception("TTS lỗi không mong đợi")
 
-    def _wait_end(self, source: str, text: str, rate: int, started: float) -> None:
+    def _wait_end(self, source: str, text: str, rate: int, started: float, out=None) -> None:
         """Until OBS reports the file ended (or a time limit from its length), so the next one never overlaps."""
         words = len(text.split())
         estimate = words / (self.SYLLABLES_PER_SECOND * (1 + rate / 100)) + 1.5
@@ -428,7 +451,7 @@ class VoiceEngine(JobVoiceMixin):
             if self._interrupt.wait(self.POLL_SECONDS):
                 return
             try:
-                status = self._obs.media_status(source)
+                status = (out or self._out).media_status(source)
             except AgentError:
                 return
             state = status.get("state")
@@ -453,7 +476,7 @@ class VoiceEngine(JobVoiceMixin):
         return paths.voice / "ducked.json"
 
     def _duck(self) -> None:
-        if self._ducked:
+        if self._ducked or self._device_output:  # TikTok plays the video then: its volume is not ours to lower
             return
         for name in self._video_inputs():
             try:
@@ -469,6 +492,8 @@ class VoiceEngine(JobVoiceMixin):
                 pass
 
     def _restore(self) -> None:
+        if self._ducked and getattr(self._obs, "virtual", False):
+            return  # OBS is not used now: the real OBS levels are restored (from ducked.json) once it is back
         failed = {}
         for name, level in list(self._ducked.items()):
             try:

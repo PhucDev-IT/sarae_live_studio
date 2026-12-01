@@ -15,7 +15,7 @@ from types import SimpleNamespace
 from typing import Any, Callable
 
 from sarae_agent.activation.secrets import obs_secret_file
-from sarae_agent.config import ConfigStore
+from sarae_agent.config import ConfigStore, obs_free
 from sarae_agent.errors import AgentError
 
 log = logging.getLogger("sarae.obs")
@@ -46,6 +46,7 @@ class ObsController:
         self._status: dict = {"connected": False, "state": "disconnected", "error": None,
                               "obs_version": None, "websocket_version": None}
         self._password_cache: str | None = None
+        self._virtual = None
         self.wanted = config.get().obs.auto_connect  # keep reconnecting in the background
 
     # --- secrets -------------------------------------------------------------------------
@@ -78,8 +79,18 @@ class ObsController:
         if before != after:
             self._emit("obs.status_changed", self.status())
 
+    @property
+    def virtual(self) -> bool:
+        """No OBS on this PC (TikTok LIVE Studio plays the video): the video clock is counted by VirtualObs."""
+        return obs_free(self._config.get())
+
     def _make_client(self):
         cfg = self._config.get().obs
+        if self.virtual:
+            from sarae_agent.obs.virtual import VirtualObs
+            if self._virtual is None:  # kept across reconnects: the clock of a video playing goes on
+                self._virtual = VirtualObs(self._config)
+            return self._virtual
         if self._factory:
             return self._factory(cfg, self._password())
         import obsws_python as obs
@@ -170,7 +181,7 @@ class ObsController:
                     return True
                 except Exception as exc:  # noqa: BLE001
                     self._drop({"code": "OBS_DISCONNECTED", "message": _short(exc)})
-            if not self.wanted or time.monotonic() - self._last_attempt < 10:
+            if not (self.wanted or self.virtual) or time.monotonic() - self._last_attempt < 10:
                 return False
             try:
                 self.connect()
@@ -181,7 +192,7 @@ class ObsController:
     # --- queries -------------------------------------------------------------------------
     def status(self) -> dict:
         cfg = self._config.get().obs
-        return {**self._status, "host": cfg.host, "port": cfg.port, "media_input": cfg.media_input,
+        return {**self._status, "virtual": self.virtual, "host": cfg.host, "port": cfg.port, "media_input": cfg.media_input,
                 "voice_input": cfg.voice_input, "password_set": self.password_set(), "auto_connect": self.wanted}
 
     def inspect(self) -> dict:
@@ -348,13 +359,15 @@ class ObsSettingsStore:
         from sarae_agent.playback.engine import ObsConfig as EngineObsConfig
         cfg = self._config.get().obs
         return EngineObsConfig(host=cfg.host, port=cfg.port, password=self._obs._password(),
-                               input_name=cfg.media_input, dual_mode=cfg.dual_mode,
+                               input_name=cfg.media_input, dual_mode=cfg.dual_mode and not self._obs.virtual,
                                source_a=cfg.source_a, source_b=cfg.source_b, camera_input=cfg.camera_input)
 
     def save(self, engine_config) -> None:
         before = self._config.get().obs
         self._config.update({"obs": {"host": engine_config.host, "port": engine_config.port,
-                                     "media_input": engine_config.input_name, "dual_mode": engine_config.dual_mode,
+                                     "media_input": engine_config.input_name,
+                                     # Without OBS the engine runs one source; the saved A/B choice stays for OBS.
+                                     "dual_mode": before.dual_mode if self._obs.virtual else engine_config.dual_mode,
                                      "source_a": engine_config.source_a, "source_b": engine_config.source_b,
                                      "camera_input": engine_config.camera_input}})
         password_changed = (engine_config.password or "") != self._obs._password()

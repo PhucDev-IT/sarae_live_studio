@@ -173,13 +173,14 @@ function ReplySettingsModal({ settings, voices, voiceOptions, onClose, onSaved }
   }
   const number = (key: keyof ReplySettings, label: string, min: number, max: number, unit: string) => <label className="studio-field">{label}<span className="studio-input-unit"><input type="number" min={min} max={max} value={draft[key] as number} onChange={event => setDraft({ ...draft, [key]: Number(event.target.value) })} /><em>{unit}</em></span></label>
   return <Modal title="Cài đặt trả lời khách" onClose={() => { if (!busy) onClose() }} wide><form className="studio-form" onSubmit={event => void save(event)}>
-    <h3 className="studio-subhead">Giọng đọc (phát vào nguồn giọng của OBS)</h3>
+    <h3 className="studio-subhead">Giọng đọc</h3>
+    <p className="studio-field-hint left">Giọng phát qua OBS hoặc qua VB-CABLE: đổi ở nút “Cách phát LIVE” (chip OBS) trên đầu trang Phiên LIVE.</p>
     <div className="studio-form-row">
       <label className="studio-field">Giọng<select value={draft.voice} onChange={event => setDraft({ ...draft, voice: event.target.value })}>{(voices.includes(draft.voice) ? voices : [...voices, draft.voice]).map(voice => { const option = voiceOptions?.find(item => item.id === voice); return <option key={voice} value={voice}>{option?.name ?? voiceNames[voice] ?? voice.replace(/^(remote|local):/, '')}{option ? voiceSuffix(option) : voice.includes(':') ? ' · chưa tải được' : ''}</option> })}</select></label>
       {number('rate', 'Tốc độ đọc', -30, 50, '%')}
     </div>
     <label className="studio-switch studio-switch-field"><input type="checkbox" role="switch" checked={draft.call_name} onChange={event => setDraft({ ...draft, call_name: event.target.checked })} /><span aria-hidden="true" /><small>Gọi tên khách trước câu trả lời (“Lan ơi, …”)</small></label>
-    <label className="studio-switch studio-switch-field"><input type="checkbox" role="switch" checked={draft.duck_video} onChange={event => setDraft({ ...draft, duck_video: event.target.checked })} /><span aria-hidden="true" /><small>Giảm âm lượng video khi đang đọc</small></label>
+    <label className="studio-switch studio-switch-field"><input type="checkbox" role="switch" checked={draft.duck_video}onChange={event => setDraft({ ...draft, duck_video: event.target.checked })} /><span aria-hidden="true" /><small>Giảm âm lượng video khi đang đọc (chỉ khi dùng OBS)</small></label>
     <h3 className="studio-subhead">Tự động & nhịp gửi</h3>
     <label className="studio-switch studio-switch-field"><input type="checkbox" role="switch" checked={draft.follow_session} onChange={event => setDraft({ ...draft, follow_session: event.target.checked })} /><span aria-hidden="true" /><small>Tự đọc chat khi phiên LIVE bắt đầu và dừng khi phiên kết thúc</small></label>
     <div className="studio-form-row">

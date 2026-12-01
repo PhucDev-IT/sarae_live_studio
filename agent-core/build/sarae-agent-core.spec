@@ -35,6 +35,8 @@ hidden += collect_submodules("TikTokLive") + collect_submodules("TikTokLiveProto
 # Keep Studio's CLI/service and SQLite (including its native extension/DLL hook) in the
 # frozen sidecar even when package discovery misses the separately selected entrypoint.
 hidden += ["sarae_agent.studio.__main__", "sarae_agent.studio.service", "sqlite3", "_sqlite3"]
+# Local audio output (voice/local_audio.py) imports miniaudio lazily; keep it and its cffi extension.
+hidden += ["miniaudio", "_miniaudio", "_cffi_backend"]
 
 a = Analysis(
     [os.path.join(SRC, "sarae_agent", "__main__.py")],

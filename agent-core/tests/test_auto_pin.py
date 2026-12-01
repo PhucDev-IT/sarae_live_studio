@@ -51,12 +51,16 @@ class FakePage:
         self.scripts = []
         self.handlers = []
         self.responses = list(responses)
+        self.closed = False
 
     def is_closed(self):
-        return False
+        return self.closed
 
     def on(self, event, handler):
         self.handlers.append(handler)
+
+    def bring_to_front(self):
+        pass
 
     def reload(self, **_options):
         self.reloads = getattr(self, "reloads", 0) + 1
@@ -400,6 +404,92 @@ class LoginFlowTests(unittest.TestCase):
         with self.assertRaises(RuntimeError) as exc:
             self.pin.scan_products()
         self.assertIn("Chưa mở Chrome điều khiển", str(exc.exception))
+
+    def test_scan_of_a_closed_tab_clears_connection_and_keeps_products(self):
+        self.pin.configure(["Sản phẩm đã lưu"], 20)
+        page = FakePage(CONSOLE)
+        page.closed = True
+        context = mock.Mock()
+        self.pin._context, self.pin._page = context, page
+        with self.assertRaisesRegex(auto_pin.BrowserClosed, "Mở TikTok Console"):
+            self.pin.scan_products()
+        status = self.pin.status()
+        self.assertFalse(status["browser_open"])
+        self.assertEqual(status["state"], "attention")
+        self.assertEqual(status["products"], ["Sản phẩm đã lưu"])
+        context.close.assert_called_once()
+
+    def test_browser_closing_during_sync_is_recoverable_at_every_stage(self):
+        for operation in ("reload", "wait_for_timeout", "evaluate"):
+            with self.subTest(operation=operation):
+                page = FakePage(CONSOLE, rows=[{"name": "Mới"}])
+                self.pin._context, self.pin._page = mock.Mock(), page
+                self.pin._enabled = True
+                self.pin._product_snapshot = {"complete": True, "products": [{"name": "Đã lưu"}]}
+                with mock.patch.object(page, operation, side_effect=RuntimeError(
+                        "Page.reload: Target page, context or browser has been closed")):
+                    with self.assertRaisesRegex(auto_pin.BrowserClosed, "Mở TikTok Console"):
+                        self.pin.scan_products()
+                status = self.pin.status()
+                self.assertFalse(status["browser_open"])
+                self.assertFalse(status["enabled"])
+                self.assertEqual(status["last_error"], auto_pin.BROWSER_CLOSED)
+                self.assertFalse(self.pin._sync_capture_active)
+                self.assertIsNone(self.pin._account_profile)
+                self.assertEqual(self.pin._product_snapshot["products"], [{"name": "Đã lưu"}])
+
+    def test_idle_worker_notices_browser_close_without_a_sync(self):
+        page = FakePage(CONSOLE)
+        # Closing Chrome is delivered by Playwright's event loop, even when no UI command arrives.
+        page.wait_for_timeout = lambda _ms: setattr(page, "closed", True)
+        self.pin._context, self.pin._page = mock.Mock(), page
+        self.pin._state = "ready"
+        self.pin._ensure_worker()
+        deadline = time.monotonic() + 5
+        while self.pin.status()["browser_open"] and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertFalse(self.pin.status()["browser_open"])
+        self.assertEqual(self.pin.status()["last_error"], auto_pin.BROWSER_CLOSED)
+
+    def test_navigation_timeout_is_not_reported_as_browser_closed(self):
+        page = FakePage(CONSOLE)
+        self.pin._context, self.pin._page = mock.Mock(), page
+        with mock.patch.object(page, "reload", side_effect=RuntimeError("Page.reload: Timeout 30000ms exceeded")):
+            with self.assertRaisesRegex(RuntimeError, "Timeout 30000ms"):
+                self.pin.scan_products()
+        self.assertTrue(self.pin.status()["browser_open"])
+
+    def test_stopped_playwright_driver_clears_connection(self):
+        self.pin._context, self.pin._page = mock.Mock(), FakePage(CONSOLE)
+        with mock.patch.object(self.pin._page, "reload", side_effect=RuntimeError("Playwright connection closed")):
+            with self.assertRaisesRegex(auto_pin.BrowserClosed, "Mở TikTok Console"):
+                self.pin.scan_products()
+        self.assertFalse(self.pin.status()["browser_open"])
+
+    def test_reconnect_replaces_a_closed_context_in_one_click(self):
+        old_context = mock.Mock(pages=[])
+        old_context.new_page.side_effect = RuntimeError("Target page, context or browser has been closed")
+        old_driver = mock.Mock()
+        self.pin._context, self.pin._playwright = old_context, old_driver
+        self.pin._page = FakePage(CONSOLE)
+        self.pin._page.closed = True
+        fresh_page = FakePage(CONSOLE)
+        fresh_page.goto = mock.Mock()
+        fresh_context = mock.Mock(pages=[fresh_page])
+        driver = mock.Mock()
+        driver.chromium.launch_persistent_context.return_value = fresh_context
+        sync_api = mock.Mock()
+        sync_api.sync_playwright.return_value.start.return_value = driver
+        with mock.patch.dict("sys.modules", {"playwright.sync_api": sync_api}):
+            status = self.pin.open_browser(CONSOLE)
+        self.assertTrue(status["browser_open"])
+        self.assertEqual(status["state"], "ready")
+        self.assertEqual(status["last_error"], "")
+        old_context.close.assert_called_once()
+        old_driver.stop.assert_called_once()
+        fresh_page.goto.assert_called_once()
+        self.assertEqual(driver.chromium.launch_persistent_context.call_args.kwargs["user_data_dir"],
+                         str(self.pin.profile_dir))
 
     def test_login_and_verify_urls(self):
         for url in ("https://www.tiktok.com/login", "https://seller-vn.tiktok.com/account/login?x=1",
