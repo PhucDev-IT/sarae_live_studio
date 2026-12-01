@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sarae-agent-core"
-version = "0.3.1"
+version = "0.3.2"
 description = "Sarae Live Studio Core: local OBS, media, LIVE replies, voices and the Studio transport (no UI)"
 requires-python = ">=3.11,<3.14"
 # Studio Core runtime dependencies (the server in backend/ never installs these).
