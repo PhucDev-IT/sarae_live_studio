@@ -1,14 +1,11 @@
-"""A stand-in for OBS on PCs that run TikTok LIVE Studio without OBS (config.audio.voice_output = "device").
+"""A stand-in for OBS on PCs too small to run it (config.audio.voice_output = "device").
 
-TikTok LIVE Studio plays the session's video file itself, started by the operator together with the session. Studio
-keeps its whole flow - the session, the video timeline, the pins at their markers - and only the clock changes: the
-video position is counted here from the wall clock instead of read from an OBS Media Source. A pin at 00:42 then
-fires 42 s after the video started, the same second TikTok shows it. The voice goes to a sound device
-(voice/local_audio.py), never through here.
-
-It answers the raw obs-websocket requests ObsController sends (``send(request, data, raw=True)``), with the media
-inputs, scene items and media states PlaybackEngine expects; requests that only change how OBS looks succeed and do
-nothing.
+Studio plays the session video itself to a virtual camera (camera.py) that TikTok LIVE Studio takes as its video
+source; the voice goes to a sound device (voice/local_audio.py). Studio keeps its whole flow - the session, the video
+timeline, the pins at their markers - through this stand-in: it answers the raw obs-websocket requests ObsController
+sends (``send(request, data, raw=True)``) with the media inputs, scene items and media states PlaybackEngine expects,
+and keeps the video clock from the wall clock. The camera feed follows that clock, so a pin at 00:42 fires the
+second the camera shows 00:42. Requests that only change how OBS looks succeed and do nothing.
 """
 from __future__ import annotations
 
@@ -18,14 +15,15 @@ import time
 from pathlib import Path
 from typing import Callable
 
+from sarae_agent.obs.camera import CameraFeed, Target
+
 log = logging.getLogger("sarae.obs")
 
-SCENE = "Sarae (không dùng OBS)"
-VERSION = "Không dùng OBS"
+SCENE = "Sarae (camera ảo)"
+VERSION = "Camera ảo"
 PLAYING, PAUSED, STOPPED, ENDED, NONE = ("OBS_MEDIA_STATE_PLAYING", "OBS_MEDIA_STATE_PAUSED",
                                          "OBS_MEDIA_STATE_STOPPED", "OBS_MEDIA_STATE_ENDED", "OBS_MEDIA_STATE_NONE")
 ACTION = "OBS_WEBSOCKET_MEDIA_INPUT_ACTION_"
-SEAMLESS_SECONDS = 5.0
 
 
 class VirtualObsError(Exception):
@@ -56,15 +54,11 @@ class _Media:
         self.duration_ms: int | None = None
         self.base_ms = 0           # position when the clock last started or stopped
         self.started_at: float | None = None  # clock time it started playing; None while not playing
-        # Exact clock time the last video ran out. TikTok loops its video with no gap, while the engine sees the end
-        # only at its next watchdog tick (up to a second later): the next video is counted from this time, so the
-        # pins do not drift a little more at every loop.
-        self.ended_at: float | None = None
 
 
 class VirtualObs:
     def __init__(self, config, *, clock: Callable[[], float] = time.monotonic,
-                 duration: Callable[[str], int | None] = probe_duration_ms):
+                 duration: Callable[[str], int | None] = probe_duration_ms, feed: Callable | None = None):
         self._config = config
         self._clock = clock
         self._duration = duration
@@ -74,6 +68,8 @@ class VirtualObs:
         self._enabled: dict[int, bool] = {}
         self._transforms: dict[int, dict] = {}
         self._durations: dict[str, int | None] = {}
+        self._media_name = config.get().obs.media_input
+        self._feed = (feed or CameraFeed)(config, self.now_playing)  # feed=lambda *_: None in tests: no camera
 
     # --- the obsws-python client surface ObsController uses ----------------------------------
     def send(self, request: str, data: dict | None = None, raw: bool = True) -> dict:
@@ -83,14 +79,33 @@ class VirtualObs:
             return handler(data or {}) if handler else {}
 
     def disconnect(self) -> None:
-        pass
+        pass  # kept across reconnects: the video on the camera goes on
+
+    def close(self) -> None:
+        """Back to OBS: the camera and the video's sound stop."""
+        if self._feed is not None:
+            self._feed.close()
+
+    def camera_status(self) -> dict | None:
+        return self._feed.status() if self._feed is not None else None
+
+    def now_playing(self) -> Target | None:
+        """What the camera should show now (the camera feed asks about fps times a second)."""
+        with self._lock:
+            media = self._inputs.get(self._media_name)
+            if media is None:
+                return None
+            cursor = self._cursor(media)
+            gain = 0.0 if media.muted else 10 ** (media.volume_db / 20)
+            return Target(media.settings.get("local_file"), media.state, cursor, gain)
 
     # --- inputs ---------------------------------------------------------------------------
     def _sync_inputs(self) -> None:
         """The inputs OBS would have: the configured video (and A/B) sources, the voice, the camera."""
         cfg = self._config.get().obs
+        self._media_name = cfg.media_input
         kinds = {cfg.media_input: "ffmpeg_source", cfg.voice_input: "ffmpeg_source"}
-        # One source only: A/B swaps a little before the end, which would put the count ahead of TikTok's video.
+        # One source only: the camera shows one video; A/B is an OBS feature.
         if cfg.camera_input.strip():
             kinds[cfg.camera_input.strip()] = "dshow_input"
         for name, kind in kinds.items():
@@ -115,21 +130,12 @@ class VirtualObs:
         if media.settings.get("looping"):
             return cursor % media.duration_ms
         if cursor >= media.duration_ms:
-            media.ended_at = media.started_at + (media.duration_ms - media.base_ms) / 1000
             media.state, media.base_ms, media.started_at = ENDED, media.duration_ms, None
             return media.duration_ms
         return cursor
 
     def _play_from(self, media: _Media, position_ms: int) -> None:
         media.state, media.base_ms, media.started_at = PLAYING, max(0, position_ms), self._clock()
-
-    def _play_next(self, media: _Media) -> None:
-        """From the start; right after a video ran out, from the moment it ran out (seamless like TikTok's loop)."""
-        now = self._clock()
-        ended, media.ended_at = media.ended_at, None
-        self._play_from(media, 0)
-        if ended is not None and 0 <= now - ended <= SEAMLESS_SECONDS:
-            media.started_at = ended
 
     def _hold(self, media: _Media, state: str) -> None:
         media.base_ms = self._cursor(media)
@@ -226,15 +232,15 @@ class VirtualObs:
             return {}
         self._cursor(media)  # notices a video that ran out since the last request
         if action == "RESTART":
-            self._play_next(media)
+            self._play_from(media, 0)
         elif action == "PLAY":
             if media.state in (ENDED, STOPPED, NONE):
-                self._play_next(media)
+                self._play_from(media, 0)
             elif media.state == PAUSED:
                 self._play_from(media, media.base_ms)
         elif action == "PAUSE":
             if media.state == PLAYING:
                 self._hold(media, PAUSED)
         elif action == "STOP":
-            media.state, media.base_ms, media.started_at, media.ended_at = STOPPED, 0, None, None
+            media.state, media.base_ms, media.started_at = STOPPED, 0, None
         return {}

@@ -37,6 +37,8 @@ hidden += collect_submodules("TikTokLive") + collect_submodules("TikTokLiveProto
 hidden += ["sarae_agent.studio.__main__", "sarae_agent.studio.service", "sqlite3", "_sqlite3"]
 # Local audio output (voice/local_audio.py) imports miniaudio lazily; keep it and its cffi extension.
 hidden += ["miniaudio", "_miniaudio", "_cffi_backend"]
+# Virtual camera without OBS (obs/camera.py) imports pyvirtualcam lazily; keep its native backends.
+hidden += collect_submodules("pyvirtualcam")
 
 a = Analysis(
     [os.path.join(SRC, "sarae_agent", "__main__.py")],

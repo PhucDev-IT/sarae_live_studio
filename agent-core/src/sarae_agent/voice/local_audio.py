@@ -1,8 +1,9 @@
 """Voice played straight to a Windows sound device instead of an OBS input.
 
-For PCs too small to run OBS beside TikTok LIVE Studio: TikTok plays the video itself and takes the voice as its
-microphone through a virtual cable (the app plays to "CABLE Input", TikTok listens to "CABLE Output"). An optional
-second device (headphones) plays the same sound so the operator hears what goes on air.
+For PCs too small to run OBS beside TikTok LIVE Studio: Studio plays the video to a virtual camera (obs/camera.py,
+its sound to this same device) and TikTok takes the voice as its microphone through a virtual cable (the app plays
+to "CABLE Input", TikTok listens to "CABLE Output"). An optional second device (headphones) plays the same voice so
+the operator hears it.
 
 The voice queue calls the same three methods it calls on ObsController (play_file / media_status / media_action) and
 reads the same OBS media states, so it does not care where the sound goes.
@@ -121,7 +122,7 @@ class LocalAudioPlayer:
         except Exception as exc:  # noqa: BLE001
             raise AgentError("AUDIO_DEVICE_FAILED", f"Không đọc được danh sách thiết bị âm thanh: {exc}"[:200]) from exc
 
-    def _find(self, name: str):
+    def find_device(self, name: str):
         """Device id for a saved name; None means the Windows default output."""
         if not name:
             return None
@@ -139,7 +140,7 @@ class LocalAudioPlayer:
                                                  "và chọn lại thiết bị trong Cài đặt trả lời khách.", {"device": name})
 
     def _start(self, name: str, pcm: bytes) -> _Stream:
-        device_id = self._find(name)
+        device_id = self.find_device(name)
         try:
             device = self._open_device(device_id)
         except Exception as exc:  # noqa: BLE001

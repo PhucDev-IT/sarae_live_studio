@@ -45,7 +45,12 @@
       "resources/ffmpeg/ffmpeg.exe": "ffmpeg/ffmpeg.exe",
       "resources/ffmpeg/ffprobe.exe": "ffmpeg/ffprobe.exe",
       "resources/ffmpeg/LICENSE.txt": "ffmpeg/LICENSE.txt",
-      "resources/ffmpeg/VERSION.txt": "ffmpeg/VERSION.txt"
+      "resources/ffmpeg/VERSION.txt": "ffmpeg/VERSION.txt",
+      "resources/obs-virtualcam/obs-virtualcam-module64.dll": "obs-virtualcam/obs-virtualcam-module64.dll",
+      "resources/obs-virtualcam/obs-virtualcam-module32.dll": "obs-virtualcam/obs-virtualcam-module32.dll",
+      "resources/obs-virtualcam/placeholder.png": "obs-virtualcam/placeholder.png",
+      "resources/obs-virtualcam/LICENSE.txt": "obs-virtualcam/LICENSE.txt",
+      "resources/obs-virtualcam/VERSION.txt": "obs-virtualcam/VERSION.txt"
     },
     "windows": {
       "webviewInstallMode": { "type": "downloadBootstrapper" },
@@ -53,7 +58,8 @@
         "installMode": "currentUser",
         "compression": "lzma",
         "languages": ["Vietnamese", "English"],
-        "displayLanguageSelector": false
+        "displayLanguageSelector": false,
+        "installerHooks": "./windows/hooks.nsh"
       }
     }
   }

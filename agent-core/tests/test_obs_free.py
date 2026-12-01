@@ -1,4 +1,4 @@
-"""TikTok LIVE Studio without OBS: the video clock counted by VirtualObs, the voice played to a sound device."""
+"""No OBS: VirtualObs keeps the video clock, Studio plays the video to a virtual camera, the voice to a sound device."""
 import threading
 import time
 
@@ -26,7 +26,7 @@ class Clock:
 @pytest.fixture()
 def virtual(home):
     clock = Clock()
-    obs = VirtualObs(ConfigStore(), clock=clock, duration=lambda path: 10_000)
+    obs = VirtualObs(ConfigStore(), clock=clock, duration=lambda path: 10_000, feed=lambda *_: None)
     return obs, clock
 
 
@@ -48,14 +48,26 @@ def test_video_clock_runs_pauses_and_ends(virtual):
     assert status(obs)["mediaState"] == "OBS_MEDIA_STATE_ENDED" and status(obs)["mediaCursor"] == 10_000
 
 
-def test_next_loop_counts_from_the_real_end_so_pins_do_not_drift(virtual):
+def test_next_video_starts_from_its_first_second(virtual):
     obs, clock = virtual
     obs.send("SetInputSettings", {"inputName": VIDEO, "inputSettings": {"local_file": "a.mp4"}})
     obs.send("TriggerMediaInputAction", {"inputName": VIDEO, "mediaAction": RESTART})
     clock.now += 10.9  # the watchdog sees the end 0.9 s late
     assert status(obs)["mediaState"] == "OBS_MEDIA_STATE_ENDED"
     obs.send("TriggerMediaInputAction", {"inputName": VIDEO, "mediaAction": RESTART})
-    assert status(obs)["mediaCursor"] == 900, "TikTok's own loop has been playing for 0.9 s already"
+    assert status(obs)["mediaCursor"] == 0, "the camera shows the video from its start, nothing is skipped"
+
+
+def test_now_playing_tells_the_camera_file_second_and_level(virtual):
+    obs, clock = virtual
+    assert obs.now_playing() is None or obs.now_playing().path is None
+    obs.send("SetInputSettings", {"inputName": VIDEO, "inputSettings": {"local_file": "a.mp4"}})
+    obs.send("TriggerMediaInputAction", {"inputName": VIDEO, "mediaAction": RESTART})
+    obs.send("SetInputVolume", {"inputName": VIDEO, "inputVolumeDb": -20.0})  # the voice queue ducks the video
+    clock.now += 2.5
+    target = obs.now_playing()
+    assert (target.path, target.state, target.cursor_ms) == ("a.mp4", "OBS_MEDIA_STATE_PLAYING", 2500)
+    assert target.gain == pytest.approx(0.1)
 
 
 def test_missing_input_and_scene_look_like_obs(virtual):
@@ -67,12 +79,32 @@ def test_missing_input_and_scene_look_like_obs(virtual):
     assert item >= 1
 
 
-def test_controller_uses_the_virtual_clock_without_obs(home, events):
+def test_controller_uses_the_virtual_clock_without_obs(home, events, monkeypatch):
+    import sarae_agent.obs.virtual as virtual_module
+    closed = []
+
+    class Feed:
+        def __init__(self, config, target):
+            pass
+
+        def status(self):
+            return {"state": "ready", "camera": "OBS Virtual Camera", "error": None}
+
+        def close(self):
+            closed.append(True)
+
+    monkeypatch.setattr(virtual_module, "CameraFeed", Feed)
     config = ConfigStore()
     config.update({"audio": {"voice_output": "device"}})
-    obs = ObsController(config, events, client_factory=lambda cfg, pw: pytest.fail("must not open a websocket"))
+    sockets = []
+    obs = ObsController(config, events, client_factory=lambda cfg, pw: sockets.append(cfg) or object())
     status = obs.connect()
-    assert status["connected"] and status["virtual"] and status["obs_version"] == "Không dùng OBS"
+    assert not sockets, "no OBS websocket without OBS"
+    assert status["connected"] and status["virtual"] and status["obs_version"] == "Camera ảo"
+    assert status["camera"]["camera"] == "OBS Virtual Camera"
+    config.update({"audio": {"voice_output": "obs"}})
+    obs._make_client()  # back to OBS: the camera is freed
+    assert closed == [True] and len(sockets) == 1
 
 
 # --- voice to a sound device -------------------------------------------------------------------
@@ -192,7 +224,7 @@ def test_video_session_loops_on_the_virtual_clock(home, events, tmp_path, monkey
     config.update({"audio": {"voice_output": "device"}, "obs": {"dual_mode": True}})
     obs = ObsController(config, events, client_factory=lambda cfg, pw: pytest.fail("no OBS here"))
     clock = Clock()
-    obs._virtual = VirtualObs(config, clock=clock, duration=lambda path: 30_000)
+    obs._virtual = VirtualObs(config, clock=clock, duration=lambda path: 30_000, feed=lambda *_: None)
     video = tmp_path / "ao-thun.mp4"
     video.write_bytes(b"x")
     positions = []
@@ -208,7 +240,7 @@ def test_video_session_loops_on_the_virtual_clock(home, events, tmp_path, monkey
     clock.now += 0.1
     engine.tick()
     assert engine.loop_iteration == 1 and positions[-1]["iteration"] == 1
-    assert positions[-1]["position_ms"] == 1_000, "the next loop is counted from the real end, like TikTok's loop"
+    assert 90 <= positions[-1]["position_ms"] <= 110, "the next loop plays from its start on the camera"
     assert config.get().obs.dual_mode, "the A/B choice for OBS is kept"
 
 

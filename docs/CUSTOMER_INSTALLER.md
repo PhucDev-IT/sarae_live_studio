@@ -12,6 +12,8 @@ Liên quan: [WINDOWS_AGENT_BUILD.md](WINDOWS_AGENT_BUILD.md) (máy build, lệnh
 desktop\scripts\build-windows.bat
   1. fetch-ffmpeg.ps1      FFmpeg 9.0.2 essentials (gyan.dev), kiểm SHA256 đã ghim
                            -> desktop\src-tauri\resources\ffmpeg\{ffmpeg.exe, ffprobe.exe, LICENSE.txt, VERSION.txt}
+  1b. fetch-obs-virtualcam.ps1  driver OBS Virtual Camera (2 DLL + ảnh chờ + GPLv2), chép từ OBS Studio cài trên máy build
+                           -> desktop\src-tauri\resources\obs-virtualcam\
   2. build-sidecar.bat     PyInstaller one-file, SARAE_BUILD_CHANNEL=customer
                            -> desktop\src-tauri\binaries\sarae-agent-core-<triple>.exe
   3. kiểm --self-check     build_profile.channel = customer, server_url đúng
@@ -25,6 +27,7 @@ desktop\scripts\build-windows.bat
 | GUI | `SaraeAgent.exe` |
 | Sidecar Python đã đóng gói | `sarae-agent-core.exe` |
 | FFmpeg / FFprobe (+ giấy phép GPL) | `ffmpeg\ffmpeg.exe`, `ffmpeg\ffprobe.exe`, `ffmpeg\LICENSE.txt` |
+| Driver camera ảo cho chế độ không OBS (+ GPLv2 của OBS) | `obs-virtualcam\`; chỉ đăng ký khi khách bấm "Cài driver camera ảo" (một lần UAC); trình gỡ hủy đăng ký nếu đăng ký còn trỏ vào thư mục cài |
 | **Dữ liệu Studio** (SQLite, video, sản phẩm, cấu hình AI, khóa) | `%LOCALAPPDATA%\SaraeLiveStudio\` |
 | Dữ liệu WebView2 của giao diện | `%LOCALAPPDATA%\vn.sarae.agent\` |
 | Thư viện Python tạm của sidecar | `%TEMP%\_MEI*`, tự dọn khi Core thoát |

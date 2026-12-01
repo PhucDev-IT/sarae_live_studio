@@ -21,6 +21,9 @@ echo [build] Server: %SARAE_BUILD_SERVER_URL%
 echo [build] FFmpeg (pinned SHA256)
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0fetch-ffmpeg.ps1" || goto :fail
 
+echo [build] OBS Virtual Camera driver (from the OBS Studio installed on this PC)
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0fetch-obs-virtualcam.ps1" || goto :fail
+
 call "%~dp0build-sidecar.bat" --no-pause || goto :fail
 
 set "TRIPLE="

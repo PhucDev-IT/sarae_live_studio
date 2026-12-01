@@ -81,7 +81,7 @@ class ObsController:
 
     @property
     def virtual(self) -> bool:
-        """No OBS on this PC (TikTok LIVE Studio plays the video): the video clock is counted by VirtualObs."""
+        """No OBS on this PC: Studio plays the video to a virtual camera, with VirtualObs standing in for OBS."""
         return obs_free(self._config.get())
 
     def _make_client(self):
@@ -91,6 +91,9 @@ class ObsController:
             if self._virtual is None:  # kept across reconnects: the clock of a video playing goes on
                 self._virtual = VirtualObs(self._config)
             return self._virtual
+        if self._virtual is not None:  # back to OBS: free the virtual camera and the video's sound
+            self._virtual.close()
+            self._virtual = None
         if self._factory:
             return self._factory(cfg, self._password())
         import obsws_python as obs
@@ -192,7 +195,8 @@ class ObsController:
     # --- queries -------------------------------------------------------------------------
     def status(self) -> dict:
         cfg = self._config.get().obs
-        return {**self._status, "virtual": self.virtual, "host": cfg.host, "port": cfg.port, "media_input": cfg.media_input,
+        camera = self._virtual.camera_status() if self.virtual and self._virtual is not None else None
+        return {**self._status, "virtual": self.virtual, "camera": camera, "host": cfg.host, "port": cfg.port, "media_input": cfg.media_input,
                 "voice_input": cfg.voice_input, "password_set": self.password_set(), "auto_connect": self.wanted}
 
     def inspect(self) -> dict:
@@ -274,6 +278,9 @@ class ObsController:
         with self._lock:
             self.wanted = False
             self._drop(None)
+            if self._virtual is not None:
+                self._virtual.close()
+                self._virtual = None
 
 
 def _ns(**values: Any) -> SimpleNamespace:

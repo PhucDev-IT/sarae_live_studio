@@ -257,14 +257,26 @@ class StudioLive:
     # --- OBS -------------------------------------------------------------------------------
     def obs_status(self, params: dict | None = None) -> dict:
         if self.obs.virtual and not self.obs.status().get("connected"):
-            try:  # no OBS on this PC: the stand-in clock is always there
+            try:  # no OBS on this PC: the stand-in (virtual camera) is always there
                 self.obs.connect()
             except AgentError:
                 pass
         status =self.obs.inspect() if self.obs.status().get("connected") else self.obs.status()
         cfg = self.config.get().obs
+        driver = None
+        if self.obs.virtual:
+            from sarae_agent.obs import camera_driver
+            driver = camera_driver.status()
         return {**status, "dual_mode": cfg.dual_mode, "source_a": cfg.source_a, "source_b": cfg.source_b,
-                "dual_sources": self.engine._sources()}
+                "dual_sources": self.engine._sources(), "camera_driver": driver}
+
+    def camera_driver_install(self, params: dict | None = None) -> dict:
+        """Register the OBS Virtual Camera driver shipped with the installer (Windows asks for admin rights once)."""
+        if params:
+            raise StudioError("VALIDATION_ERROR", "Unexpected parameters.")
+        from sarae_agent.obs import camera_driver
+        self._agent(camera_driver.install)
+        return self.obs_status()
 
     def obs_configure(self, params: dict) -> dict:
         unknown = set(params) - OBS_FIELDS

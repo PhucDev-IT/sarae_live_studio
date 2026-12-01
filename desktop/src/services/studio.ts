@@ -122,7 +122,7 @@ export interface LiveOverlayStatus {
   error: { code?: string; message: string } | null
   source_name: string
 }
-/** Where the LIVE voice plays: OBS, or a sound device (VB-CABLE) when TikTok LIVE Studio runs without OBS. */
+/** How the LIVE plays: OBS, or no OBS (Studio plays the video to a virtual camera, the sound to VB-CABLE). */
 export interface AudioOutput {
   voice_output: 'obs' | 'device'
   device: string
@@ -133,8 +133,12 @@ export interface AudioOutput {
 }
 export interface ObsStatus {
   connected: boolean
-  /** No OBS on this PC: Studio counts the video clock itself (TikTok LIVE Studio plays the video). */
+  /** No OBS on this PC: Studio plays the video to a virtual camera itself. */
   virtual?: boolean
+  /** The virtual camera without OBS: ready (driver found), missing (no driver) or error. */
+  camera?: { state: 'starting' | 'ready' | 'missing' | 'error'; camera: string | null; error: string | null; width?: number; height?: number } | null
+  /** The OBS Virtual Camera driver without OBS: installed, or can be installed from the installer's copy. */
+  camera_driver?: { installed: boolean; path: string | null; can_install: boolean } | null
   state: string
   error: { code: string; message: string } | null
   obs_version: string | null
@@ -432,6 +436,8 @@ export const studioClient = {
   obsConfigure: (input: ObsSettingsInput) => request<ObsStatus>('studio.obs.configure', { ...input }),
   obsConnect: () => request<ObsStatus>('studio.obs.connect'),
   obsDisconnect: () => request<ObsStatus>('studio.obs.disconnect'),
+  /** Registers the OBS Virtual Camera driver shipped with the installer (Windows asks for admin rights once). */
+  cameraDriverInstall: () => request<ObsStatus>('studio.obs.camera_driver_install'),
   listLiveSessions: async () => (await request<{ sessions: LiveSession[] }>('studio.live.sessions.list')).sessions,
   createLiveSession: async (input: { title: string; video_ids: string[]; video_order: VideoOrder; video_loop: boolean }) => (await request<{ session: LiveSession }>('studio.live.sessions.create', { ...input })).session,
   updateLiveSession: async (id: string, input: { title?: string; video_ids?: string[]; video_order?: VideoOrder; video_loop?: boolean }) => (await request<{ session: LiveSession }>('studio.live.sessions.update', { id, ...input })).session,

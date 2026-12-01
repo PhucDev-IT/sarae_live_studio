@@ -6,7 +6,7 @@ They wait in a short queue and a single worker speaks them in order:
   * the MP3 is cached by provider, model, voice, settings, rate and text;
   * it plays on the OBS input named in config.obs.voice_input (a Media Source with audio in the mixer), or, with
     config.audio.voice_output = "device", straight to a Windows sound device (local_audio.py: VB-CABLE for TikTok LIVE
-    Studio without OBS). The next sentence starts only when the previous one ended, so voices never overlap;
+    Studio without OBS, where Studio plays the video to a virtual camera). The next sentence starts only when the previous one ended, so voices never overlap;
   * an `intro` (viewer names, e.g. "Lan với Hoa ơi,") is spoken just before the sentence as its own file, so the
     sentence body - the same answer for many viewers - stays one cached file;
   * while the voice speaks, the video inputs are lowered by DUCK_DB and restored when the queue is empty. The levels
@@ -476,7 +476,7 @@ class VoiceEngine(JobVoiceMixin):
         return paths.voice / "ducked.json"
 
     def _duck(self) -> None:
-        if self._ducked or self._device_output:  # TikTok plays the video then: its volume is not ours to lower
+        if self._ducked:
             return
         for name in self._video_inputs():
             try:
@@ -492,8 +492,6 @@ class VoiceEngine(JobVoiceMixin):
                 pass
 
     def _restore(self) -> None:
-        if self._ducked and getattr(self._obs, "virtual", False):
-            return  # OBS is not used now: the real OBS levels are restored (from ducked.json) once it is back
         failed = {}
         for name, level in list(self._ducked.items()):
             try:

@@ -127,14 +127,24 @@ class ObsConfig(BaseModel):
 
 
 class AudioConfig(BaseModel):
-    """Where the LIVE voice plays. "obs": the OBS Media Source obs.voice_input (the video is lowered while it
-    speaks). "device": straight to a Windows output, e.g. VB-CABLE "CABLE Input", for PCs that run TikTok LIVE
-    Studio without OBS; TikTok takes "CABLE Output" as its microphone."""
+    """How the LIVE plays. "obs": OBS plays the video and the voice (Media Source obs.voice_input). "device": no OBS
+    on the PC (8 GB RAM); Studio plays the video to a virtual camera (obs/camera.py) and its sound and the voice to
+    a Windows output, e.g. VB-CABLE "CABLE Input"; TikTok LIVE Studio takes the camera and "CABLE Output"."""
     voice_output: Literal["obs", "device"] = "obs"
     # Device names as Windows shows them; "" is the Windows default output.
     device: str = Field(default="", max_length=200)
     # Optional second device (headphones) playing the same voice for the operator; "" is none.
     monitor_device: str = Field(default="", max_length=200)
+
+
+class CameraConfig(BaseModel):
+    """The virtual camera Studio plays the video to without OBS (obs/camera.py). Always portrait 9:16 (TikTok LIVE's
+    frame): 720p (720x1280) keeps a weak PC light, 1080p (1080x1920) is sharper."""
+    size: Literal["720p", "1080p"] = "720p"
+    fps: int = Field(default=30, ge=15, le=60)
+
+
+CAMERA_SIZES = {"720p": (720, 1280), "1080p": (1080, 1920)}  # width x height, both 9:16
 
 
 class MonitorConfig(BaseModel):
@@ -176,6 +186,7 @@ class AgentConfig(BaseModel):
     cloud: CloudConfig = Field(default_factory=CloudConfig)
     obs: ObsConfig = Field(default_factory=ObsConfig)
     audio: AudioConfig = Field(default_factory=AudioConfig)
+    camera: CameraConfig = Field(default_factory=CameraConfig)
     monitor: MonitorConfig = Field(default_factory=MonitorConfig)
     agent: AgentOptions = Field(default_factory=AgentOptions)
     timeline: TimelineConfig = Field(default_factory=TimelineConfig)
@@ -183,8 +194,8 @@ class AgentConfig(BaseModel):
 
 
 def obs_free(config: "AgentConfig") -> bool:
-    """This PC runs TikTok LIVE Studio without OBS: the voice goes to a sound device and the video clock is counted
-    by obs/virtual.py instead of read from OBS."""
+    """This PC runs TikTok LIVE Studio without OBS: Studio plays the video to a virtual camera and the sound to a
+    sound device, with obs/virtual.py standing in for OBS."""
     return config.audio.voice_output == "device"
 
 

@@ -267,7 +267,7 @@ class PlaybackEngine:
         self._monitor_stop = threading.Event()
         # A/B: generation whose near-end swap timer is pending (see _schedule_swap).
         self._swap_generation: int | None = None
-        # True while no OBS is used (obs/virtual.py counts the clock): set by the Studio LIVE service.
+        # True while no OBS is used (Studio's virtual camera plays the file): set by the Studio LIVE service.
         self.plays_elsewhere: Callable[[], bool] = lambda: False
 
     # ----- helpers -------------------------------------------------------------------------------
@@ -545,7 +545,7 @@ class PlaybackEngine:
             return cached[2], path.name
         try:
             info = probe_media(path)
-            # Without OBS nobody plays this file (TikTok LIVE Studio plays the operator's own copy): no FFmpeg copy,
+            # Without OBS the virtual camera's FFmpeg reads the file and turns it upright itself: no rotated copy,
             # which would only take CPU from TikTok on a small PC.
             playable = path if self.plays_elsewhere() else obs_file(path, info)
         except (OSError, ValueError, subprocess.SubprocessError) as exc:

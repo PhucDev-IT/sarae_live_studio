@@ -74,7 +74,7 @@ export function LivePanel({ products, media, disabled, visible, onNotice }: Prop
     <div className="studio-page-heading">
       <div><h1>Phiên LIVE</h1><p>Phát video qua OBS; sản phẩm được ghim đúng lúc video giới thiệu nó.</p></div>
       <div className="studio-actions">
-        <button className={`studio-obs-chip ${obs?.connected ? 'ok' : 'off'}`} onClick={() => setObsOpen(true)} title="Cách phát LIVE: dùng OBS hoặc không dùng OBS"><MonitorPlay size={16} />{obs?.virtual ? 'Không dùng OBS' : obs?.connected ? `OBS ${obs.obs_version ?? ''}`.trim() : 'OBS chưa kết nối'}<Settings2 size={14} /></button>
+        <button className={`studio-obs-chip ${obs?.connected ? 'ok' : 'off'}`} onClick={() => setObsOpen(true)} title="Cách phát LIVE: dùng OBS hoặc camera ảo (không OBS)"><MonitorPlay size={16} />{obs?.virtual ? (obs.camera?.state === 'ready' ? 'Camera ảo' : 'Camera ảo · chưa sẵn sàng') : obs?.connected ? `OBS ${obs.obs_version ?? ''}`.trim() : 'OBS chưa kết nối'}<Settings2 size={14} /></button>
         <button className="studio-button primary" disabled={disabled} onClick={() => setEditing('new')}><Plus size={17} />Tạo phiên</button>
       </div>
     </div>
@@ -279,7 +279,7 @@ function ObsSettings({ status, live, onClose, onChanged, onNotice }: { status: O
     try {
       const next = await studioClient.audioConfigure({ voice_output: audio.voice_output, device: audio.device, monitor_device: audio.monitor_device })
       const obsNext = await studioClient.obsStatus()
-      if (mounted.current) { setAudio(next); setSavedMode(next.voice_output); setCurrent(obsNext); onChanged(obsNext); onNotice(next.voice_output === 'device' ? 'Đã chuyển sang không dùng OBS.' : 'Đã chuyển sang dùng OBS.') }
+      if (mounted.current) { setAudio(next); setSavedMode(next.voice_output); setCurrent(obsNext); onChanged(obsNext); onNotice(next.voice_output === 'device' ? 'Đã chuyển sang camera ảo (không dùng OBS).' : 'Đã chuyển sang dùng OBS.') }
     } catch (cause) { if (mounted.current) setError(errorMessage(cause)) }
     finally { if (mounted.current) setBusy('') }
   }
@@ -314,7 +314,7 @@ function ObsSettings({ status, live, onClose, onChanged, onNotice }: { status: O
     }, 'Đã lưu cài đặt OBS.')
   }
   return <Modal title="Cách phát LIVE" onClose={() => { if (!busy) onClose() }} wide><form className="studio-form" onSubmit={event => { if (obsForm) save(event); else { event.preventDefault(); void saveMode() } }}>
-    {!audio ? <p className="studio-muted">Đang đọc cài đặt…</p> : <LiveModeFields audio={audio} disabled={live || !!busy} onChange={setAudio} onError={setError} />}
+    {!audio ? <p className="studio-muted">Đang đọc cài đặt…</p> : <LiveModeFields audio={audio} camera={current.camera} driver={current.camera_driver} installing={busy === 'driver'} onInstallDriver={() => void run('driver', studioClient.cameraDriverInstall, 'Đã cài driver camera ảo.')} disabled={live || !!busy} onChange={setAudio} onError={setError} />}
     {live && !obsForm && <div className="studio-callout warning"><Radio size={16} /><span>Đang có phiên phát. Dừng phiên trước khi đổi cách phát.</span></div>}
     {obsForm && <>
     <h3 className="studio-subhead">Kết nối OBS</h3>

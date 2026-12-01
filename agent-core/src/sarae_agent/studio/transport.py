@@ -31,6 +31,7 @@ METHODS = (
     "studio.ai.config", "studio.ai.configure", "studio.ai.set_key", "studio.ai.delete_key", "studio.ai.test",
     "studio.ai.reply", "studio.ai.product_analyze", "studio.ai.shop", "studio.ai.shop_save", "studio.tiktok.detail", "studio.products.detail",
     "studio.obs.status", "studio.obs.configure", "studio.obs.connect", "studio.obs.disconnect",
+    "studio.obs.camera_driver_install",
     "studio.live.sessions.list", "studio.live.sessions.create", "studio.live.sessions.update",
     "studio.live.sessions.delete", "studio.live.sessions.overlay_issues", "studio.live.status", "studio.live.start",
     "studio.live.pause", "studio.live.resume", "studio.live.next", "studio.live.previous", "studio.live.seek",
@@ -48,6 +49,7 @@ UNLICENSED_METHODS = frozenset({*ACCOUNT_METHODS, "studio.status", "studio.live.
 REPLY_METHODS = {name: name.rsplit(".", 1)[-1] for name in METHODS if name.startswith("studio.replies.")}
 LIVE_METHODS = {"studio.obs.status": "obs_status", "studio.obs.configure": "obs_configure",
                 "studio.obs.connect": "obs_connect", "studio.obs.disconnect": "obs_disconnect",
+                "studio.obs.camera_driver_install": "camera_driver_install",
                 "studio.live.sessions.list": "sessions_list", "studio.live.sessions.create": "sessions_create",
                 "studio.live.sessions.update": "sessions_update", "studio.live.sessions.delete": "sessions_delete",
                 "studio.live.status": "status", "studio.live.start": "start",
