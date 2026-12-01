@@ -17,6 +17,8 @@ export interface Product {
   tiktok_seller_id: string | null
   tiktok_product_id: string | null
   last_synced_at: string | null
+  /** Shop read from the TikTok product page after a sync; null until read. */
+  shop_name?: string | null
   facts: ProductFacts
   created_at: string
   updated_at: string

@@ -311,8 +311,13 @@ class StudioService:
                                    (key, json.dumps(value, ensure_ascii=False), timestamp()))
 
     def _list_products(self, params: dict) -> dict:
+        # shop_name: the shop read from this TikTok product's page (after a sync), so two products with the same
+        # name from different shops can be told apart. Only when the read detail belongs to this TikTok product.
         rows = self._storage.connection.execute(
-            "SELECT * FROM products ORDER BY tiktok_product_id IS NULL, name COLLATE NOCASE, id").fetchall()
+            """SELECT p.*, CASE WHEN json_valid(s.value) AND json_extract(s.value, '$.product_id') = p.tiktok_product_id
+                                THEN json_extract(s.value, '$.seller') END AS shop_name
+               FROM products p LEFT JOIN settings s ON s.key = 'product_detail:' || p.id
+               ORDER BY p.tiktok_product_id IS NULL, p.name COLLATE NOCASE, p.id""").fetchall()
         return {"products": [self._serialize_product(row) for row in rows]}
 
     def _product(self, product_id: str):

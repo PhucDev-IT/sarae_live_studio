@@ -151,3 +151,13 @@ def test_no_product_page_is_opened_while_live_plays(studio):
     connector = run_sync(studio, browser, [tiktok_row("A")], live=True)
     assert browser.read == []
     assert "LIVE" in connector.status()["details"]["stopped"]
+
+
+def test_product_list_shows_the_shop_read_from_the_product_page(studio):
+    products = synced(studio, tiktok_row("Áo"), tiktok_row("Áo"))
+    first, second = products.values()
+    studio.set_setting("product_detail:" + first["id"], {**detail(first["tiktok_product_id"], []), "seller": "Shop A"})
+    studio.set_setting("product_detail:" + second["id"], {**detail("1111111111111111111", []), "seller": "Shop B"})
+    listed = {p["id"]: p for p in studio.dispatch("studio.products.list", {})["products"]}
+    assert listed[first["id"]]["shop_name"] == "Shop A"
+    assert listed[second["id"]]["shop_name"] is None  # detail of another TikTok product

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Check, CornerDownRight, Pin, PinOff, Trash2 } from 'lucide-react'
+import { Check, ChevronDown, CornerDownRight, Package, Pin, PinOff, Trash2 } from 'lucide-react'
 import { studioClient, type MarkerAction, type Media, type Product } from '../../services/studio'
 import { ErrorNotice, Modal, errorMessage } from './ui'
 
@@ -105,7 +105,7 @@ export function MarkerEditor({ media, products, onClose, onSaved }: { media: Med
         <div className="studio-marker-video">{url ? <video ref={video} src={url} controls playsInline preload="metadata" onTimeUpdate={event => setNow(event.currentTarget.currentTime * 1000)} onSeeked={event => setNow(event.currentTarget.currentTime * 1000)} onLoadedMetadata={event => { if (Number.isFinite(event.currentTarget.duration)) setDuration(event.currentTarget.duration * 1000) }} /> : <p role="status">Đang mở video…</p>}</div>
         <div className="studio-marker-side">
           <div className="studio-marker-now"><small>Đang xem</small><strong>{clock(now, true)}</strong><span>{pinnedNow ? <><Pin size={13} />Ghim: {names.get(pinnedNow) ?? 'sản phẩm đã xóa'}</> : 'Không ghim sản phẩm'}</span></div>
-          <label className="studio-field">Sản phẩm sẽ ghim<select value={productId} onChange={event => setProductId(event.target.value)}>{!pinnable.length && <option value="">Chưa có sản phẩm TikTok</option>}{pinnable.map(product => <option key={product.id} value={product.id}>{product.name}</option>)}</select></label>
+          <div className="studio-field">Sản phẩm sẽ ghim<ProductPicker products={pinnable} value={productId} onChange={setProductId} /></div>
           <button type="button" className="studio-button primary" disabled={!loaded || !productId} onClick={() => add('PIN_PRODUCT')}><Pin size={15} />Ghim từ {clock(now)}<kbd>P</kbd></button>
           <button type="button" className="studio-button" disabled={!loaded} onClick={() => add('UNPIN_PRODUCT')}><PinOff size={15} />Bỏ ghim từ {clock(now)}<kbd>U</kbd></button>
           <p className="studio-muted studio-marker-help">Xem video tới đoạn giới thiệu sản phẩm rồi bấm Ghim. Khi LIVE, Studio ghim đúng sản phẩm ở đúng đoạn này, mỗi lần video phát lại.</p>
@@ -131,6 +131,41 @@ export function MarkerEditor({ media, products, onClose, onSaved }: { media: Med
   </Modal>
 }
 
+function ProductImage({ product }: { product: Product }) {
+  const [failed, setFailed] = useState('')
+  const url = product.thumbnail_url || product.image_url || ''
+  return <span className="studio-picker-thumb">{url && failed !== url ? <img src={url} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(url)} /> : <Package size={16} />}</span>
+}
+
+function ProductLabel({ product }: { product: Product }) {
+  return <><ProductImage product={product} /><span className="studio-picker-text"><span>{product.name}</span><small>{product.shop_name || 'Chưa rõ shop · đồng bộ để đọc'}</small></span></>
+}
+
+/** Product choice with image and shop: two products may share a name across shops. */
+function ProductPicker({ products, value, onChange }: { products: Product[]; value: string; onChange: (id: string) => void }) {
+  const [open, setOpen] = useState(false)
+  const box = useRef<HTMLDivElement>(null)
+  const selected = products.find(product => product.id === value)
+  useEffect(() => {
+    if (!open) return
+    const onDown = (event: MouseEvent) => { if (!box.current?.contains(event.target as Node)) setOpen(false) }
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.stopPropagation(); setOpen(false) } }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey, true)
+    box.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' })
+    return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey, true) }
+  }, [open])
+  return <div className="studio-picker" ref={box}>
+    <button type="button" className="studio-picker-current" aria-haspopup="listbox" aria-expanded={open} disabled={!products.length} onClick={() => setOpen(value => !value)}>
+      {selected ? <ProductLabel product={selected} /> : <span className="studio-picker-text"><span>{products.length ? 'Chọn sản phẩm' : 'Chưa có sản phẩm TikTok'}</span></span>}
+      <ChevronDown size={16} />
+    </button>
+    {open && <ul className="studio-picker-list" role="listbox">{products.map(product => <li key={product.id}>
+      <button type="button" role="option" aria-selected={product.id === value} onClick={() => { onChange(product.id); setOpen(false) }}><ProductLabel product={product} /></button>
+    </li>)}</ul>}
+  </div>
+}
+
 function MarkerRow({ marker, pinnable, color, onSeek, onDelete, onChange }: { marker: Draft; pinnable: Product[]; color?: string; onSeek: () => void; onDelete: () => void; onChange: (patch: Partial<Draft>) => void }) {
   const [text, setText] = useState(clock(marker.at_ms, true))
   useEffect(() => setText(clock(marker.at_ms, true)), [marker.at_ms])
@@ -139,7 +174,7 @@ function MarkerRow({ marker, pinnable, color, onSeek, onDelete, onChange }: { ma
     <span className="studio-marker-dot" style={{ background: marker.action === 'PIN_PRODUCT' ? color : '#c9bdb0' }} />
     <input aria-label="Thời điểm" className="studio-marker-time" value={text} onChange={event => setText(event.target.value)} onBlur={commit} onKeyDown={event => { if (event.key === 'Enter') commit() }} />
     {marker.action === 'PIN_PRODUCT'
-      ? <select aria-label="Sản phẩm" value={marker.product_id ?? ''} onChange={event => onChange({ product_id: event.target.value })}>{!pinnable.some(p => p.id === marker.product_id) && <option value={marker.product_id ?? ''}>Sản phẩm đã xóa</option>}{pinnable.map(product => <option key={product.id} value={product.id}>Ghim · {product.name}</option>)}</select>
+      ? <select aria-label="Sản phẩm" value={marker.product_id ?? ''} onChange={event => onChange({ product_id: event.target.value })}>{!pinnable.some(p => p.id === marker.product_id) && <option value={marker.product_id ?? ''}>Sản phẩm đã xóa</option>}{pinnable.map(product => <option key={product.id} value={product.id}>Ghim · {product.name}{product.shop_name ? ` · ${product.shop_name}` : ''}</option>)}</select>
       : <span className="studio-marker-unpin">Bỏ ghim sản phẩm</span>}
     <button type="button" className="studio-button ghost icon-only" aria-label="Tới mốc này" title="Tới mốc này" onClick={onSeek}><CornerDownRight size={15} /></button>
     <button type="button" className="studio-button ghost icon-only danger" aria-label="Xóa mốc" title="Xóa mốc" onClick={onDelete}><Trash2 size={15} /></button>
