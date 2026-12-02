@@ -254,3 +254,23 @@ def test_seller_console_reply_prefilled_for_someone_else_is_not_used(open_consol
     skipped = [s["detail"] for s in result["steps"] if s["step"] == "DIRECT_REPLY_SKIPPED"]
     assert skipped and "someone.else" in skipped[0]
     assert sent(page) == [TEXT] and page.evaluate("window.FORBIDDEN") == []
+
+
+def test_seller_console_reply_prefilled_with_the_nickname_keeps_it(open_console):
+    # The Console names the viewer by nickname after Reply: the "@Lan " it put there stays in the comment.
+    page = open_console("seller_console")
+    page.goto((FIXTURES / "seller_console.html").as_uri() + "?rows=1&prefill=nick")
+    result = sender().send(page, request(), ACCOUNT)
+    assert result["status"] == "CONFIRMED" and result["mode"] == "DIRECT_REPLY", result
+    assert sent(page) == ["@Lan " + TEXT] and page.evaluate("window.FORBIDDEN") == []
+
+
+def test_seller_console_long_answer_is_cut_to_the_100_character_box_and_keeps_the_name(open_console):
+    page = open_console("seller_console")
+    page.goto((FIXTURES / "seller_console.html").as_uri() + "?rows=1&prefill=nick")
+    first = "Mình 55kg mặc size M vừa đẹp nha, quần dài 99cm."
+    long = first + " Shop đang có freeship cho đơn từ 99k, giao trong 2 đến 4 ngày ạ."
+    result = sender().send(page, request(text=long), ACCOUNT)
+    assert result["status"] == "CONFIRMED" and result["mode"] == "DIRECT_REPLY", result
+    assert sent(page) == ["@Lan " + first]
+    assert any(s["step"] == "SHORTENED" for s in result["steps"])

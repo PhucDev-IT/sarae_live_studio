@@ -253,3 +253,22 @@ def test_chat_send_passes_the_verified_account_to_the_sender(pin):
     finally:
         pin._context = pin._page = None
     assert calls == [(12, ACCOUNT, ("Sarae", "sarae.shop"))]
+
+
+def test_reply_prefill_must_name_this_viewer():
+    from sarae_agent.tiktok_chat_sender import ChatTarget, prefill_names
+    lan = ChatTarget(username="lan.nguyen", nickname="Lan Nguyễn 🌸")
+    assert prefill_names("@lan.nguyen ", lan) and prefill_names("@Lan  Nguyễn 🌸 ", lan)
+    assert not prefill_names("@someone.else ", lan) and not prefill_names("@Lan ", lan)
+    assert not prefill_names("Lan Nguyễn 🌸", lan)  # not a mention
+    assert not prefill_names("@Lan Nguyễn 🌸 ", ChatTarget(username="lan.nguyen"))
+
+
+def test_answer_is_cut_to_the_chat_box_at_a_sentence_or_word():
+    from sarae_agent.tiktok_chat_sender import fit_comment
+    two = "Mình 54kg mặc size M vừa nha. Quần dài 99cm ạ."
+    assert fit_comment(two, 100) == two
+    assert fit_comment(two, 40) == "Mình 54kg mặc size M vừa nha."
+    cut = fit_comment("Shop xin lỗi mình vì đơn chậm ạ, đơn đang quá tải nên shop gửi sớm nhất có thể nha", 30)
+    assert len(cut) <= 30 and cut.endswith("…") and cut == "Shop xin lỗi mình vì đơn chậm…"
+    assert fit_comment("abc", 1) == ""

@@ -13,7 +13,7 @@
   // Behaviour: Send is "cursor-not-allowed" while the box is empty; Enter or Send posts the text as a comment row.
   // ?rows=1 starts with real-shaped comment rows plus a "just joined" row (which is not a comment).
   // Hovering a comment shows the real popup [reply ↩ | pin 📌 | more …]; reply pre-fills "@username "
-  // (?prefill=other pre-fills someone else). Any pin / more click is recorded in window.FORBIDDEN.
+  // (?prefill=other pre-fills someone else, ?prefill=nick the viewer's nickname). Any pin / more click is recorded in window.FORBIDDEN.
   // Like the real Console the popup is ONE element outside the rows, placed over the hovered row; ?popup=inside puts
   // a popup inside each row instead.
   window.SENT = [];
@@ -36,7 +36,7 @@
     row.querySelector(".nick").textContent = nick;
     row.querySelector(".pl-32").textContent = text;
     if (user && location.search.includes("popup=inside")) {
-      const popup = makePopup(() => user);
+      const popup = makePopup(() => user, () => nick);
       popup.className = "absolute top-0 right-0";
       row.appendChild(popup);
       row.addEventListener("mouseenter", () => { popup.style.display = ""; });
@@ -44,6 +44,7 @@
     } else if (user) {
       row.addEventListener("mouseenter", () => {
         shared.user = user;
+        shared.nick = nick;
         const r = row.getBoundingClientRect();
         Object.assign(shared.style, {display: "", top: (r.top + window.scrollY) + "px", left: (r.right - 90) + "px"});
       });
@@ -51,7 +52,7 @@
     }
     list.appendChild(row);
   }
-  function makePopup(user) {
+  function makePopup(user, nick) {
     const popup = document.createElement("div");
     popup.style.display = "none";
     popup.innerHTML = '<div class="flex items-center gap-8">' + icon("recover") + icon("pin")
@@ -60,13 +61,15 @@
       const act = e.target.closest("button")?.dataset.act;
       if (act !== "recover") { window.FORBIDDEN.push(act); return; }
       const other = location.search.includes("prefill=other");
-      box.value = "@" + (other ? "someone.else" : user()) + " ";
+      // ?prefill=nick: the Console names the viewer by the nickname shown in the chat ("@Lan ").
+      const name = other ? "someone.else" : location.search.includes("prefill=nick") ? nick() : user();
+      box.value = "@" + name + " ";
       sync();
       box.focus();
     });
     return popup;
   }
-  const shared = makePopup(() => shared.user);
+  const shared = makePopup(() => shared.user, () => shared.nick);
   shared.style.position = "absolute";
   shared.addEventListener("mouseleave", () => { shared.style.display = "none"; });
   document.body.appendChild(shared);

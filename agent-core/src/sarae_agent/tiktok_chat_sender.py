@@ -245,6 +245,39 @@ def author_matches(author: str, target: ChatTarget) -> bool:
     return bool(target.nickname) and shown == normalize(target.nickname)
 
 
+def prefill_names(prefill: str, target: ChatTarget) -> bool:
+    """The text the Console put in the box after Reply names exactly this viewer: "@username " or, as the Console
+    shows viewers by nickname, "@<nickname> " (nicknames may have spaces, accents and emoji)."""
+    shown = normalize(prefill)
+    if not shown.startswith("@"):
+        return False
+    if target.username and mention_tokens(prefill) == {normalize(target.username)}:
+        return True
+    return bool(target.nickname) and shown == "@" + normalize(target.nickname)
+
+
+def fit_comment(text: str, room: int) -> str:
+    """The answer cut to the chat box's room: whole sentences while they fit, else the first sentence cut at a word
+    with "…". Never a half word, never empty unless there is no room at all."""
+    text = " ".join(text.split())
+    if len(text) <= room:
+        return text
+    if room < 2:
+        return ""
+    kept = ""
+    for sentence in re.split(r"(?<=[.!?…])\s+", text):
+        candidate = f"{kept} {sentence}".strip()
+        if len(candidate) > room:
+            break
+        kept = candidate
+    if kept:
+        return kept
+    cut = text[:room - 1]
+    if " " in cut and not text[room - 1].isspace():
+        cut = cut.rsplit(" ", 1)[0]
+    return cut.rstrip(" ,;:-") + "…"
+
+
 def pick_direct_row(rows: list[tuple[str, str]], target: ChatTarget) -> int | str:
     """Index of the ONE row (author, text) answering the target comment, else the reason it cannot be used."""
     if not target.comment:
@@ -419,13 +452,17 @@ class ChatSender:
             run.step("TYPING", action=f"composer: {csel}")
             if self._direct_reply(page, chat_list, request, run):
                 composer, csel = self._composer(page)  # the Reply control may re-render the composer
-                self._append(composer, request.text)
+                text = self._append(composer, request.text)
                 run.mode = DIRECT_REPLY
-            elif self._mention(page, composer, request, run):
-                run.mode = MENTION
             else:
-                self._type_plain(composer, request.text)
-                run.mode = NORMAL
+                text = self._mention(page, composer, request, run)
+                if text is not None:
+                    run.mode = MENTION
+                else:
+                    text = self._type_plain(composer, request.text)
+                    run.mode = NORMAL
+            if text != request.text:
+                run.step("SHORTENED", detail=f"ô bình luận giới hạn ký tự; gửi: {text[:120]!r}")
             if self.outbox.expired(request):
                 self._clear(composer)
                 typed = False
@@ -433,9 +470,11 @@ class ChatSender:
 
             submitted = True
             self.outbox.record(request)
-            action = self._submit(page, composer, chat_list, request.text, before)
+            if text != request.text and rows is not None:
+                before = rows.filter(has_text=text.strip()).count()
+            action = self._submit(page, composer, chat_list, text, before)
             run.step("SUBMITTED", action=action)
-            return self._confirm(page, composer, chat_list, request.text, before, account_names, run)
+            return self._confirm(page, composer, chat_list, text, before, account_names, run)
         except _Stop as exc:
             error = str(exc)
         except Exception as exc:  # noqa: BLE001 - the real Playwright error goes to the log/result
@@ -497,7 +536,7 @@ class ChatSender:
         composer, _ = self._composer(page)
         self._wait(page, self.wait_ms["mention"], lambda: bool(normalize(self._value(composer))))
         prefill = self._value(composer)
-        if normalize(prefill) and mention_tokens(prefill) != {normalize(request.target.username)}:
+        if normalize(prefill) and not prefill_names(prefill, request.target):
             self._clear(composer)
             run.step("DIRECT_REPLY_SKIPPED", detail=f"ô bình luận sau Trả lời là {prefill.strip()[:60]!r}, "
                                                     f"không phải @{request.target.username}")
@@ -505,11 +544,12 @@ class ChatSender:
         run.step("REPLY_SELECTED", action=f"reply: {sel}", detail=prefill.strip()[:60] or None)
         return True
 
-    def _mention(self, page, composer, request: ChatRequest, run: _Run) -> bool:
+    def _mention(self, page, composer, request: ChatRequest, run: _Run) -> str | None:
+        """The text typed after a picked @mention, or None when no mention could be picked (box cleared)."""
         username = request.target.username or ""
         if not USERNAME.fullmatch(username):
             run.step("MENTION_SKIPPED", detail="không có @username hợp lệ")
-            return False
+            return None
         composer.click(timeout=2000)
         self._clear(composer)
         composer.press_sequentially("@" + username, delay=20, timeout=5000)
@@ -530,22 +570,43 @@ class ChatSender:
             else:
                 items.nth(choice).click(timeout=2000)
                 run.step("MENTION_PICKED", action=f"suggestion: {found[1]} >> {isel}")
-                self._append(composer, request.text)
-                return True
+                return self._append(composer, request.text)
         self._clear(composer)  # a typed "@name" without a picked suggestion is not a mention
         run.step("MENTION_SKIPPED", detail=reason + "; đã xoá bản nháp")
-        return False
+        return None
 
-    def _append(self, composer, text: str) -> None:
+    @staticmethod
+    def _max_length(composer) -> int | None:
+        """The box's character limit (the LIVE Console's chat box takes 100), None when it has none."""
+        try:
+            value = composer.get_attribute("maxlength", timeout=1000)
+        except Exception:  # noqa: BLE001
+            return None
+        return int(value) if value and value.strip().isdigit() and int(value) > 0 else None
+
+    def _fit(self, composer, text: str, used: int) -> str:
+        limit = self._max_length(composer)
+        if limit is None:
+            return text
+        fitted = fit_comment(text, limit - used)
+        if not fitted:
+            raise _Stop(f"Ô bình luận chỉ nhận {limit} ký tự; không còn chỗ cho câu trả lời")
+        return fitted
+
+    def _append(self, composer, text: str) -> str:
+        """Types the answer after what the box holds (the viewer's @name); returns the text typed."""
         composer.click(timeout=2000)
         composer.press("End")
         current = self._value(composer)
-        composer.press_sequentially(text if not current or current.endswith((" ", " ")) else " " + text,
-                                    timeout=15000)
+        joiner = "" if not current or current.endswith((" ", " ")) else " "
+        text = self._fit(composer, text, len(current) + len(joiner))
+        composer.press_sequentially(joiner + text, timeout=15000)
         if normalize(text) not in normalize(self._value(composer)):
             raise _Stop("Ô bình luận không nhận đủ nội dung đã gõ")
+        return text
 
-    def _type_plain(self, composer, text: str) -> None:
+    def _type_plain(self, composer, text: str) -> str:
+        text = self._fit(composer, text, 0)
         composer.click(timeout=2000)
         composer.fill(text, timeout=5000)
         if normalize(self._value(composer)) != normalize(text):
@@ -553,6 +614,7 @@ class ChatSender:
             composer.press_sequentially(text, timeout=15000)
         if normalize(self._value(composer)) != normalize(text):
             raise _Stop("Ô bình luận không nhận đủ nội dung đã gõ")
+        return text
 
     def _submit(self, page, composer, chat_list, text: str, before: int) -> str:
         composer.press("Enter")
