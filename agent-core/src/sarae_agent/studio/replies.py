@@ -45,7 +45,7 @@ VOICES = ("vi-VN-HoaiMyNeural", "vi-VN-NamMinhNeural")
 DEFAULTS = {"auto_voice": False, "auto_comment": False, "confirm_seconds": 4, "voice": VOICES[0], "rate": 0,
             "call_name": True, "duck_video": True, "answer_all": False, "max_age_seconds": 60,
             "comment_min_interval_seconds": 8, "comment_max_per_minute": 5, "ignored_usernames": [],
-            "follow_session": True}
+            "follow_session": True, "smart_size": True}
 QUESTION_TERMS = ("giá", "gia ", "bao nhiêu", "bao nhieu", "bn", "nhiêu", "size", "sz", "kg", "ký", "cân", "cao",
                   "màu", "mau ", "còn", "con hang", "hết", "ship", "giao", "freeship", "cod", "vải", "chất", "chat lieu",
                   "đổi", "trả", "bảo hành", "mua", "đặt", "chốt", "link", "giỏ", "gio hang", "mã", "voucher", "giảm",
@@ -115,7 +115,7 @@ def validate_settings(params: dict, current: dict) -> dict:
     if unknown:
         raise StudioError("VALIDATION_ERROR", "Unexpected parameters.", {"fields": sorted(map(str, unknown))})
     value = {**DEFAULTS, **current, **params}
-    for key in ("auto_voice", "auto_comment", "call_name", "duck_video", "answer_all", "follow_session"):
+    for key in ("auto_voice", "auto_comment", "call_name", "duck_video", "answer_all", "follow_session", "smart_size"):
         if not isinstance(value[key], bool):
             raise StudioError("VALIDATION_ERROR", f"{key} must be true or false.", {"field": key})
     limits = {"confirm_seconds": (0, 30), "rate": (-30, 50), "max_age_seconds": (10, 300),
@@ -551,7 +551,7 @@ class ReplyDesk:
                           "reason": "Q&A của shop: " + ", ".join(qa["keywords"]), "usage": None}
             else:
                 result = self.ai.reply(params, history=self._history_for(entry), others=self._others(entry["product_id"]),
-                                       models=self._models_on_air())
+                                       models=self._models_on_air(), smart_size=self.settings()["smart_size"])
         except StudioError as exc:
             with self._lock:
                 self._finish(entry, "failed", exc.message)

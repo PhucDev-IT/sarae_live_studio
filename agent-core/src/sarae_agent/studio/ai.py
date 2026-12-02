@@ -24,6 +24,7 @@ from urllib.parse import urlsplit
 from .knowledge import SETTING_KEY as SHOP_SETTING_KEY
 from .knowledge import allowed_money, load_shop, shop_prompt_context, tidy_reply, validate_shop
 from .models import StudioError
+from .sizing import advice_for
 from .service import StudioService
 
 SETTING_KEY = "ai"
@@ -232,7 +233,8 @@ def model_prompt_context(model: dict) -> dict:
 
 def reply_prompt(comment: str, username: str, product: dict | None, *, shop: dict | None = None,
                  history: list[dict] | None = None, others: list[dict] | None = None,
-                 price_style: str | None = None, models: list[dict] | None = None) -> tuple[str, str]:
+                 price_style: str | None = None, models: list[dict] | None = None,
+                 size_advice: dict | None = None) -> tuple[str, str]:
     system = (
         "Bạn là trợ lý chốt đơn của một shop bán hàng trên TikTok LIVE, trả lời bằng tiếng Việt có dấu.\n"
         "Quy tắc:\n"
@@ -281,6 +283,14 @@ def reply_prompt(comment: str, username: str, product: dict | None, *, shop: dic
         "Chỉ hỏi cân nặng khi khách hỏi size mà chưa cho số nào. Bảng size chỉ đo theo các số trong "
         "thong_tin.bang_size_chi_theo: số khách đưa mà bảng không đo (ví dụ chiều cao khi bảng chỉ theo cân nặng) thì bỏ qua "
         "im lặng, KHÔNG nhắc tới, không nói 'chưa xác định', 'chưa có thông tin' hay xin lỗi về số đó.\n"
+        "5b. Có TU_VAN_SIZE nghĩa là app đã tính sẵn size từ số khách đưa và bảng size: dùng ĐÚNG kết quả đó, KHÔNG tự "
+        "tính lại theo bảng (quy tắc 5 chỉ còn dùng cho cách nói). size là một chữ: 'Mình 49kg mặc size S vừa nha.' (nói "
+        "cân nặng khách đưa). size là hai chữ: nêu cả hai (size nhỏ nếu thích ôm, size lớn nếu thích rộng). ngoai_bang "
+        "'nang_hon': 'Mẫu này có size đến <bang_den_kg>kg thôi ạ.'; 'nhe_hon': 'Mẫu này có size từ <bang_tu_kg>kg thôi ạ.'. "
+        "dan_them 'dai': thêm một vế ngắn, nói tích cực, không chê (ví dụ 'mình mặc lên dáng suông dài, thích gọn thì xắn "
+        "gấu chút nha'; có so_do thì có thể nhắc số đó); 'ngan': 'mình mặc lên dáng lửng trẻ trung nha'; 'vua': khách hỏi "
+        "độ dài, nói mặc vừa với chiều cao của mình. KHÔNG có dan_them thì không nhắc độ dài, không nhắc chiều cao. Đổi "
+        "cách nói qua lại, đừng lặp nguyên một câu.\n"
         "6. Bình luận tục tĩu, xúc phạm hay spam: reply rỗng, intent OTHER, needs_review = true.\n"
         "6b. Người xem hiếm khi gõ dấu '?': 'quần bo ống ạ', 'áo có túi', 'chất nỉ' đều là câu hỏi về sản phẩm, phải trả lời. "
         "Chỉ khi bình luận không hỏi gì và không cần shop đáp (khen, chào, cảm ơn, tán gẫu, nói chuyện với người khác) "
@@ -349,6 +359,9 @@ def reply_prompt(comment: str, username: str, product: dict | None, *, shop: dic
         data["MAU_KHAC"] = others
     if models:
         data["NGUOI_MAU"] = [model_prompt_context(model) for model in models]
+    if size_advice:
+        # ly_do is the seller's note (shown in the review list); the AI never gets it, so it can never say it.
+        data["TU_VAN_SIZE"] = {key: value for key, value in size_advice.items() if key != "ly_do"}
     return system, "DATA:\n" + json.dumps(data, ensure_ascii=False)
 
 
@@ -578,7 +591,7 @@ class StudioAI:
         return shop
 
     def reply(self, params: dict, *, history: list[dict] | None = None, others: list[dict] | None = None,
-              models: list[dict] | None = None) -> dict:
+              models: list[dict] | None = None, smart_size: bool = False) -> dict:
         """One viewer comment. ``history`` (this viewer's recent turns) and ``others`` (the rest of the lineup) come
         from the reply desk, never from the RPC caller."""
         unknown = set(params) - {"comment", "product_id", "username"}
@@ -591,8 +604,11 @@ class StudioAI:
             raise StudioError("VALIDATION_ERROR", "username is invalid.", {"field": "username"})
         product = self.service.product_context(params["product_id"]) if params.get("product_id") else None
         shop = shop_prompt_context(load_shop(self.service))
+        facts = product.get("facts") if product and isinstance(product.get("facts"), dict) else {}
+        # Weight picks the size, height adjusts it; computed here because comparing ranges is where models slip.
+        advice = advice_for(comment, history, facts.get("sizes")) if smart_size else None
         system, user = reply_prompt(comment.strip(), username.strip(), product, shop=shop, history=history, others=others,
-                                    models=models)
+                                    models=models, size_advice=advice)
         parsed, usage = self._complete(system, user, schema=REPLY_SCHEMA)
         intent = parsed.get("intent") if parsed.get("intent") in INTENTS else "OTHER"
         reason = str(parsed.get("reason") or "")[:300]
@@ -605,6 +621,9 @@ class StudioAI:
             reason = (f"{reason} · {note}" if reason else note)[:300]
             if not reply:
                 needs_review = True
+        if advice:
+            # For the seller only, in the review list: how the size was worked out.
+            reason = (f"Size: {advice['ly_do']} · {reason}" if reason else f"Size: {advice['ly_do']}")[:300]
         if not reply and intent not in ("OTHER", "GREETING"):
             # A product question left unanswered goes to the operator; empty small talk is simply not answered.
             needs_review = True

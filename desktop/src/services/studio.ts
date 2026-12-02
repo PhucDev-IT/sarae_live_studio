@@ -167,6 +167,8 @@ export interface ReplySettings {
   call_name: boolean; duck_video: boolean; answer_all: boolean; max_age_seconds: number
   comment_min_interval_seconds: number; comment_max_per_minute: number; ignored_usernames: string[]
   follow_session: boolean
+  // Size advice by weight and height worked out by Core (on), or by the AI from the chart alone (off).
+  smart_size: boolean
 }
 export type ReplyStage = 'ignored' | 'skipped' | 'queued' | 'thinking' | 'ready' | 'review' | 'done' | 'expired' | 'failed' | 'dismissed'
 export interface ReplyEntry {

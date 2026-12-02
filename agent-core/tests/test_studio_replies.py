@@ -38,9 +38,9 @@ class FakeAI:
     def config(self):
         return {"config": {"enabled": self.enabled}}
 
-    def reply(self, params, *, history=None, others=None, models=None):
+    def reply(self, params, *, history=None, others=None, models=None, smart_size=False):
         self.calls.append(params)
-        self.context.append({"history": history, "others": others, "models": models})
+        self.context.append({"history": history, "others": others, "models": models, "smart_size": smart_size})
         if isinstance(self.answer, Exception):
             raise self.answer
         return {**self.answer, "product_id": params.get("product_id"), "action_executed": False}
@@ -583,3 +583,16 @@ def test_the_voice_says_prices_the_sellers_way_but_the_comment_keeps_digits(stud
     desk._comment(entry, entry["reply"])
     assert speaker.calls[0]["text"] == "Dạ áo giá ba trăm tám mươi chín ca ạ" and "nghìn" not in speaker.calls[0]["text"]
     assert tiktok.calls[0]["text"] == "Dạ áo giá 389.000đ ạ"
+
+
+def test_the_desk_passes_the_smart_size_switch(studio):
+    ai = FakeAI()
+    desk = desk_for(studio, ai=ai)
+    assert desk.settings()["smart_size"] is True
+    desk.ingest(comment("m52 49kg mặc size gì"), simulated=False)
+    desk.answer(desk._entry(desk._queue.popleft()))
+    assert ai.context[-1]["smart_size"] is True
+    desk.configure({"smart_size": False})
+    desk.ingest(comment("m55 52kg mặc size nào", msg_id="m2"), simulated=False)
+    desk.answer(desk._entry(desk._queue.popleft()))
+    assert ai.context[-1]["smart_size"] is False

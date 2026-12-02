@@ -192,6 +192,7 @@ function ReplySettingsModal({ settings, voices, voiceOptions, onClose, onSaved }
       {number('comment_max_per_minute', 'Tối đa bình luận', 1, 20, '/phút')}
     </div>
     <label className="studio-switch studio-switch-field"><input type="checkbox" role="switch" checked={draft.answer_all} onChange={event => setDraft({ ...draft, answer_all: event.target.checked })} /><span aria-hidden="true" /><small>Gửi mọi bình luận cho AI (mặc định chỉ câu hỏi bán hàng)</small></label>
+    <label className="studio-switch studio-switch-field"><input type="checkbox" role="switch" checked={draft.smart_size} onChange={event => setDraft({ ...draft, smart_size: event.target.checked })} /><span aria-hidden="true" /><small>Tư vấn size theo cả chiều cao (khi bảng size có cột chiều cao). Tắt thì AI tư vấn như bản cũ</small></label>
     <label className="studio-field">Bỏ qua các tài khoản<input value={ignored} placeholder="@nhanvien1, @bot.spam" onChange={event => setIgnored(event.target.value)} /></label>
     {error && <ErrorNotice message={error} />}
     <div className="studio-form-actions"><button type="button" className="studio-button" disabled={busy} onClick={onClose}>Hủy</button><button className="studio-button primary" disabled={busy}>{busy ? 'Đang lưu…' : 'Lưu cài đặt'}</button></div>

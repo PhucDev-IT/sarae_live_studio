@@ -439,3 +439,21 @@ def test_reply_prompt_reads_when_will_it_arrive_and_when_will_it_ship():
     assert "'đặt miền nam/hà nội/sài gòn nào có'" in system
     # "nay đặt mai có đi hàng không" is about when the parcel leaves: answer that, never promise a day without data.
     assert "10c." in system and "'nay đặt mai có đi hàng không'" in system and "KHÔNG hứa ngày gửi cụ thể" in system
+
+
+def test_smart_size_gives_the_ai_the_computed_size_and_the_seller_the_reason(studio):
+    from test_studio_sizing import CHART
+    product = create_product(studio, "Set nỉ", product_id=801)
+    studio.dispatch("studio.products.update", {"id": product["id"], "facts": {"sizes": CHART}})
+    ai, fake = ai_for(studio, {"intent": "ASK_SIZE", "reply": "Mình 49kg mặc size S vừa nha.", "needs_review": False,
+                               "reason": "bảng size"})
+    result = ai.reply({"comment": "m52-49kg mặc size gì", "product_id": product["id"]}, smart_size=True)
+    prompt = json.dumps(fake.calls[-1]["body"], ensure_ascii=False)
+    assert "TU_VAN_SIZE" in prompt and "5b." in prompt
+    # The seller's note never reaches the AI, so it can never be said on air.
+    assert "thấp hơn M 9cm" not in prompt
+    assert result["reason"] == "Size: S · 49kg chỉ hơn mốc S 1.5kg, cao 1m52 thấp hơn M 9cm · bảng size"
+    # Switched off: the AI works from the chart alone, as before.
+    result = ai.reply({"comment": "m52-49kg mặc size gì", "product_id": product["id"]})
+    assert "TU_VAN_SIZE" not in json.dumps(fake.calls[-1]["body"], ensure_ascii=False).split("DATA:")[-1]
+    assert result["reason"] == "bảng size"
