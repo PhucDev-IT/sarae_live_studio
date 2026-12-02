@@ -72,7 +72,24 @@ def presenter_fields(params: dict, *, partial: bool = False) -> dict:
         if not isinstance(active, bool):
             raise StudioError("VALIDATION_ERROR", "active must be true or false.", {"field": "active"})
         result["active"] = int(active)
+    for field, low, high, kind in (("height_cm", 100, 220, int), ("weight_kg", 25, 200, float)):
+        if not partial or field in params:
+            value = params.get(field)
+            valid = value is None or (isinstance(value, (int, float)) and not isinstance(value, bool)
+                                      and math.isfinite(value) and low <= value <= high)
+            if not valid:
+                raise StudioError("VALIDATION_ERROR", f"{field} must be between {low} and {high}, or empty.",
+                                  {"field": field})
+            result[field] = None if value is None else (round(value) if kind is int else round(float(value), 1))
+    if not partial or "measurements" in params:
+        result["measurements"] = short_text(params.get("measurements", ""), "measurements", 100)
     return result
+
+
+def short_text(value: object, field: str, limit: int) -> str:
+    if not isinstance(value, str) or len(value.strip()) > limit or "\x00" in value:
+        raise StudioError("VALIDATION_ERROR", f"{field} must be text of at most {limit} characters.", {"field": field})
+    return " ".join(value.split())
 
 
 def identifier_list(value: object, field: str, *, limit: int = 200) -> list[str]:
@@ -165,7 +182,7 @@ def product_facts(value: object) -> dict:
     """Structured facts the AI may state about a product: what is not here is never claimed."""
     if not isinstance(value, dict):
         raise StudioError("VALIDATION_ERROR", "facts must be an object.", {"field": "facts"})
-    unknown = set(value) - {"sizes", "colors", "material", "shipping", "notes", "extras"}
+    unknown = set(value) - {"sizes", "colors", "material", "shipping", "notes", "extras", "pre_order"}
     if unknown:
         raise StudioError("VALIDATION_ERROR", "Unknown product facts.", {"fields": sorted(map(str, unknown))})
     sizes = value.get("sizes", [])
@@ -204,7 +221,12 @@ def product_facts(value: object) -> dict:
         text = _clean(text, key, 200)
         if text:
             clean_extras[key] = text
-    return {"sizes": clean_sizes, "colors": clean_colors,
+    pre_order = value.get("pre_order", False)
+    if not isinstance(pre_order, bool):
+        raise StudioError("VALIDATION_ERROR", "pre_order must be true or false.", {"field": "pre_order"})
+    # Only stored when set: the facts of a product in stock stay exactly as before.
+    marks = {"pre_order": True} if pre_order else {}
+    return {"sizes": clean_sizes, "colors": clean_colors, **marks,
             "material": _clean(value.get("material", ""), "material", 200),
             "shipping": _clean(value.get("shipping", ""), "shipping", 300),
             "notes": _clean(value.get("notes", ""), "notes", 500), "extras": clean_extras}

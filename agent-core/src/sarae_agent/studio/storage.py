@@ -181,6 +181,13 @@ MIGRATIONS = (
         """ALTER TABLE live_sessions ADD COLUMN overlay_min_gap_ms INTEGER NOT NULL DEFAULT 20000
             CHECK(overlay_min_gap_ms BETWEEN 0 AND 600000)""",
     )),
+    # The presenter's body (viewers ask "chị cao bao nhiêu, nặng bao nhiêu, mặc size gì") and the size worn in a video.
+    (10, (
+        "ALTER TABLE presenters ADD COLUMN height_cm INTEGER CHECK(height_cm IS NULL OR height_cm BETWEEN 100 AND 220)",
+        "ALTER TABLE presenters ADD COLUMN weight_kg REAL CHECK(weight_kg IS NULL OR weight_kg BETWEEN 25 AND 200)",
+        "ALTER TABLE presenters ADD COLUMN measurements TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE media ADD COLUMN worn_size TEXT NOT NULL DEFAULT ''",
+    )),
 )
 
 

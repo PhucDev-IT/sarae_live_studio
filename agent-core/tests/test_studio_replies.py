@@ -38,9 +38,9 @@ class FakeAI:
     def config(self):
         return {"config": {"enabled": self.enabled}}
 
-    def reply(self, params, *, history=None, others=None):
+    def reply(self, params, *, history=None, others=None, models=None):
         self.calls.append(params)
-        self.context.append({"history": history, "others": others})
+        self.context.append({"history": history, "others": others, "models": models})
         if isinstance(self.answer, Exception):
             raise self.answer
         return {**self.answer, "product_id": params.get("product_id"), "action_executed": False}

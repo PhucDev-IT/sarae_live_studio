@@ -19,7 +19,7 @@ from uuid import uuid4
 from sarae_agent import __version__
 from sarae_agent.bundled import bundled_tool
 
-from .models import (EMPTY_FACTS, StudioError, identifier, identifier_list, presenter_fields, product_facts,
+from .models import (EMPTY_FACTS, StudioError, identifier, identifier_list, presenter_fields, product_facts, short_text,
                      product_fields, tiktok_snapshot, timestamp)
 from .storage import StudioStorage, data_root
 from . import overlays as overlay_rules
@@ -179,12 +179,12 @@ class StudioService:
                 "studio.products.update": (self._update_product, {"id", "description", "facts"}),
                 "studio.products.delete": (self._delete_product, {"id"}),
                 "studio.presenters.list": (self._list_presenters, set()),
-                "studio.presenters.create": (self._create_presenter, {"name", "description", "active"}),
-                "studio.presenters.update": (self._update_presenter, {"id", "name", "description", "active"}),
+                "studio.presenters.create": (self._create_presenter, {"name", "description", "active", "height_cm", "weight_kg", "measurements"}),
+                "studio.presenters.update": (self._update_presenter, {"id", "name", "description", "active", "height_cm", "weight_kg", "measurements"}),
                 "studio.presenters.delete": (self._delete_presenter, {"id"}),
                 "studio.media.list": (self._list_media, {"product_id", "presenter_id"}),
                 "studio.media.import": (self._import_media, {"source_path", "product_id", "presenter_ids"}),
-                "studio.media.update": (self._update_media, {"id", "product_id", "presenter_ids"}),
+                "studio.media.update": (self._update_media, {"id", "product_id", "presenter_ids", "worn_size"}),
                 "studio.media.delete": (self._delete_media, {"id"}),
                 "studio.media.markers.list": (self._list_markers, {"media_id"}),
                 "studio.media.markers.set": (self._set_markers, {"media_id", "markers"}),
@@ -246,6 +246,18 @@ class StudioService:
         variants = detail.get("variants") if detail.get("product_id") == product.get("tiktok_product_id") else None
         context["variants"] = [v for v in variants if isinstance(v, dict)] if isinstance(variants, list) else []
         return context
+
+    def models_on_air(self, media_id: str | None) -> list[dict]:
+        """The presenters of the video on air as the AI may see them: name, body and the size worn in that video."""
+        if not media_id:
+            return []
+        with self._lock:
+            self._ensure_open()
+            rows = self._storage.connection.execute(
+                """SELECT p.name, p.height_cm, p.weight_kg, p.measurements, m.worn_size FROM media_presenters mp
+                   JOIN presenters p ON p.id = mp.presenter_id JOIN media m ON m.id = mp.media_id
+                   WHERE mp.media_id = ? ORDER BY p.name COLLATE NOCASE, p.id""", (media_id,)).fetchall()
+        return [{key: row[key] for key in row.keys()} for row in rows]
 
     def detail_jobs(self) -> list[dict]:
         """Products of the latest TikTok sync whose variants were not read since that sync (oldest read first)."""
@@ -581,7 +593,7 @@ class StudioService:
                                                 json.dumps(detail or {}, ensure_ascii=False)[:2000], timestamp()))
                 # Keep the log bounded per session.
                 connection.execute("""DELETE FROM live_events WHERE session_id = ? AND id NOT IN
-                    (SELECT id FROM live_events WHERE session_id = ? ORDER BY id DESC LIMIT 500)""",
+                    (SELECT id FROM live_events WHERE session_id = ? ORDER BY id DESC LIMIT 3000)""",
                                    (session_id, session_id))
 
     def live_events(self, session_id: str, limit: int = 30) -> list[dict]:
@@ -992,9 +1004,10 @@ class StudioService:
         fields = presenter_fields(params)
         presenter_id, now = str(uuid4()), timestamp()
         with self._storage.transaction() as connection:
-            connection.execute("""INSERT INTO presenters(id, name, description, active, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?)""",
-                               (presenter_id, fields["name"], fields["description"], fields["active"], now, now))
+            columns = list(fields)
+            connection.execute(f"""INSERT INTO presenters(id, {", ".join(columns)}, created_at, updated_at)
+                VALUES (?, {", ".join("?" for _ in columns)}, ?, ?)""",
+                               (presenter_id, *fields.values(), now, now))
             presenter = self._serialize_presenter(self._presenter(presenter_id))
         return {"presenter": presenter}
 
@@ -1047,8 +1060,8 @@ class StudioService:
 
     def _update_media(self, params: dict) -> dict:
         media_id = identifier(params.get("id"))
-        if not {"product_id", "presenter_ids"} & params.keys():
-            raise StudioError("VALIDATION_ERROR", "Provide product_id or presenter_ids to update.")
+        if not {"product_id", "presenter_ids", "worn_size"} & params.keys():
+            raise StudioError("VALIDATION_ERROR", "Provide product_id, presenter_ids or worn_size to update.")
         with self._storage.transaction() as connection:
             self._media(media_id)
             if "product_id" in params:
@@ -1060,6 +1073,9 @@ class StudioService:
             presenter_ids = self._presenter_ids(params)
             if presenter_ids is not None:
                 self._link_presenters(connection, media_id, presenter_ids)
+            if "worn_size" in params:
+                connection.execute("UPDATE media SET worn_size = ? WHERE id = ?",
+                                   (short_text(params["worn_size"], "worn_size", 40), media_id))
             media = self._serialize_media(self._media(media_id))
         return {"media": media}
 
@@ -1116,7 +1132,7 @@ class StudioService:
     def _serialize_media(self, row, links: dict[str, list[str]] | None = None) -> dict:
         media = {key: row[key] for key in ("id", "product_id", "original_name", "size_bytes", "sha256",
                                           "storage_mode", "mime_type", "created_at", "duration_seconds",
-                                          "width", "height")}
+                                          "width", "height", "worn_size")}
         media["metadata_probed"] = bool(row["metadata_probed"])
         media["has_thumbnail"] = False
         # Transport supplies a session-token URL, never a filesystem path.

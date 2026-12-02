@@ -61,6 +61,7 @@ export function FactsEditor({ value, onChange, disabled }: { value: ProductFacts
       <label className="studio-field">Chất liệu<input value={value.material} maxLength={200} disabled={disabled} placeholder="Linen 100%" onChange={event => set({ material: event.target.value })} /></label>
       <label className="studio-field">Giao hàng & đổi trả<input value={value.shipping} maxLength={300} disabled={disabled} placeholder="Giao 2-4 ngày, đổi size trong 7 ngày" onChange={event => set({ shipping: event.target.value })} /></label>
       <label className="studio-field">Lưu ý khác<input value={value.notes} maxLength={500} disabled={disabled} placeholder="Giặt tay, không sấy nóng" onChange={event => set({ notes: event.target.value })} /></label>
+      <label className="studio-switch studio-switch-field"><input type="checkbox" role="switch" checked={!!value.pre_order} disabled={disabled} onChange={event => set({ pre_order: event.target.checked })} /><span aria-hidden="true" /><small>Hàng pre-order (xưởng làm theo đơn, giao chậm hơn hàng sẵn)</small></label>
     </section>
     <section>
       <div className="studio-facts-heading"><strong>Thông tin thêm</strong><span>Mỗi dòng là một dữ kiện AI được phép nói, ví dụ form → rộng.</span></div>

@@ -25,7 +25,7 @@ export interface Product {
 }
 
 export interface SizeRow { size: string; weight_min: number | null; weight_max: number | null; height_min: number | null; height_max: number | null; note: string }
-export interface ProductFacts { sizes: SizeRow[]; colors: string[]; material: string; shipping: string; notes: string; extras: Record<string, string> }
+export interface ProductFacts { sizes: SizeRow[]; colors: string[]; material: string; shipping: string; notes: string; extras: Record<string, string>; pre_order?: boolean }
 export interface ProductDetail {
   product_id: string; title: string | null; description: string | null; images: string[]
   colors: string[]; sizes: string[]; attributes: { name: string; value: string }[]
@@ -237,6 +237,9 @@ export interface Presenter {
   name: string
   description: string
   active: boolean
+  height_cm: number | null
+  weight_kg: number | null
+  measurements: string
   created_at: string
   updated_at: string
 }
@@ -245,6 +248,8 @@ export interface Media {
   id: string
   product_id: string | null
   presenter_ids: string[]
+  /** Size the presenter wears in this video (AI: "chị mặc size gì"); empty = inferred from weight. */
+  worn_size?: string
   original_name: string
   size_bytes: number
   duration_seconds: number | null
@@ -275,8 +280,8 @@ export interface StudioStatus {
 }
 
 export interface StudioEvent { event: string; data: unknown }
-export interface PresenterInput { name: string; description?: string; active?: boolean }
-export interface MediaLinks { product_id?: string | null; presenter_ids?: string[] }
+export interface PresenterInput { name: string; description?: string; active?: boolean; height_cm?: number | null; weight_kg?: number | null; measurements?: string }
+export interface MediaLinks { product_id?: string | null; presenter_ids?: string[]; worn_size?: string }
 interface ErrorInfo { code: string; message: string; details?: Record<string, unknown> }
 interface Envelope<T> { ok: boolean; result: T; error: ErrorInfo | null }
 interface Session { token: string; base_url: string }

@@ -376,6 +376,15 @@ class ReplyDesk:
         except Exception:  # noqa: BLE001 - no context is better than a failed reply
             return None
 
+    def _models_on_air(self) -> list[dict] | None:
+        """Presenters of the video on air (height, weight, size worn) for "chị cao bao nhiêu, mặc size gì"."""
+        current = getattr(self.live, "current_media_id", None)
+        try:
+            return self.service.models_on_air(current() if callable(current) else None) or None
+        except Exception:  # noqa: BLE001 - a reply without the presenter is better than no reply
+            log.warning("Could not read the presenters on air for the AI.", exc_info=True)
+            return None
+
     def _viewer_key(self, entry: dict) -> str:
         return (entry["username"] or entry["nickname"] or "").casefold()
 
@@ -507,7 +516,8 @@ class ReplyDesk:
                 result = {"intent": "GENERAL", "reply": qa["answer"], "needs_review": False,
                           "reason": "Q&A của shop: " + ", ".join(qa["keywords"]), "usage": None}
             else:
-                result = self.ai.reply(params, history=self._history_for(entry), others=self._others(entry["product_id"]))
+                result = self.ai.reply(params, history=self._history_for(entry), others=self._others(entry["product_id"]),
+                                       models=self._models_on_air())
         except StudioError as exc:
             with self._lock:
                 self._finish(entry, "failed", exc.message)
@@ -527,22 +537,28 @@ class ReplyDesk:
                 entry["stage"] = "skipped"
                 entry["reason"] = "AI: không cần trả lời" + (f" ({result['reason']})" if result["reason"] else "")
                 self.stats["skipped"] += 1
-                self._changed()
-                return
-            self.stats["answered"] += 1
-            if not result["reply"]:
-                entry["stage"] = "review"
-            elif result["needs_review"]:
-                entry["stage"] = "review"
+                log_now = True
             else:
-                entry["stage"] = "ready"
-                auto = [branch for branch, on in (("voice", settings["auto_voice"]),
-                                                  ("comment", settings["auto_comment"] and not entry["simulated"])) if on]
-                if auto:
-                    entry["auto"] = auto
-                    entry["auto_at"] = self._clock() + settings["confirm_seconds"]
-                    self._wake.notify_all()
+                log_now = self._settle(entry, result, settings)
+        if log_now:
+            # Skipped or waiting for the operator: kept in the session log so later reviews see what the AI left.
+            self._log(entry)
         self._changed()
+
+    def _settle(self, entry: dict, result: dict, settings: dict) -> bool:
+        """Under the lock: an answered comment goes to review or to its automatic send. True when held for review."""
+        self.stats["answered"] += 1
+        if not result["reply"] or result["needs_review"]:
+            entry["stage"] = "review"
+            return True
+        entry["stage"] = "ready"
+        auto = [branch for branch, on in (("voice", settings["auto_voice"]),
+                                          ("comment", settings["auto_comment"] and not entry["simulated"])) if on]
+        if auto:
+            entry["auto"] = auto
+            entry["auto_at"] = self._clock() + settings["confirm_seconds"]
+            self._wake.notify_all()
+        return False
 
     # --- delivery ----------------------------------------------------------------------------
     def _scheduler(self) -> None:
@@ -564,10 +580,11 @@ class ReplyDesk:
                 if "comment" in branches:
                     threading.Thread(target=self._comment, args=(entry, entry["reply"]), daemon=True).start()
 
-    def _speak(self, entry: dict, text: str) -> None:
+    def _speak(self, entry: dict, text: str, *, manual: bool = False) -> None:
         settings = self.settings()
         with self._lock:
-            if self._clock() - entry["at"] > settings["max_age_seconds"]:
+            # The age limit is for automatic answers only: an answer the operator reviewed and sends is always said.
+            if not manual and self._clock() - entry["at"] > settings["max_age_seconds"]:
                 entry["voice"] = {"status": "EXPIRED", "detail": "Câu hỏi đã quá cũ."}
                 self._changed()
                 return
@@ -617,7 +634,7 @@ class ReplyDesk:
         self._log(entry)
         self._changed()
 
-    def _comment(self, entry: dict, text: str) -> None:
+    def _comment(self, entry: dict, text: str, *, manual: bool = False) -> None:
         settings = self.settings()
         with self._lock:
             if self._comment_busy:
@@ -636,7 +653,10 @@ class ReplyDesk:
             else:
                 result = self.tiktok.chat_send({
                     "reply_id": entry["id"], "session_id": 1, "expected_user_id": account["user_id"],
-                    "ttl_seconds": max(5, settings["max_age_seconds"] - (self._clock() - entry["at"])), "text": text,
+                    # Automatic: what is left of the comment's age limit. Sent by the operator after review: a
+                    # fresh window from now, or a reviewed answer would expire in the comment rate limit queue.
+                    "ttl_seconds": settings["max_age_seconds"] if manual else
+                    max(5, settings["max_age_seconds"] - (self._clock() - entry["at"])), "text": text,
                     "target": {"msg_id": entry["msg_id"] or None, "user_id": entry["user_id"] or None,
                                "username": entry["username"] or None, "nickname": entry["nickname"] or None,
                                "comment": entry["comment"]},
@@ -666,6 +686,7 @@ class ReplyDesk:
         try:
             self.service.record_live_event(session["id"], "REPLY", entry.get("product_id"), {
                 "comment": entry["comment"][:200], "reply": entry["reply"][:300], "username": entry["username"],
+                "stage": entry.get("stage"), "reason": (entry.get("reason") or "")[:200],
                 "voice": (entry.get("voice") or {}).get("status"),
                 "comment_delivery": (entry.get("comment_delivery") or {}).get("status")})
         except StudioError:
@@ -762,13 +783,13 @@ class ReplyDesk:
     def speak(self, params: dict) -> dict:
         with self._lock:
             entry = self._entry(params.get("id"))
-        self._speak(entry, self._text(entry, params))
+        self._speak(entry, self._text(entry, params), manual=True)
         return {"entry": self._public(entry)}
 
     def send_comment(self, params: dict) -> dict:
         with self._lock:
             entry = self._entry(params.get("id"))
-        self._comment(entry, self._text(entry, params))
+        self._comment(entry, self._text(entry, params), manual=True)
         return {"entry": self._public(entry)}
 
     def cancel(self, params: dict) -> dict:

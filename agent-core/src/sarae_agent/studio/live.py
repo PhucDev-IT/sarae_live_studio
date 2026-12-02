@@ -460,6 +460,17 @@ class StudioLive:
         desired = self.scheduler.status().get("desired_product_id")
         return desired if isinstance(desired, str) else None
 
+    def current_media_id(self) -> str | None:
+        """The video on air (AI reply context: its presenters). Never waits long for the engine."""
+        engine = self.engine
+        if not engine.lock.acquire(timeout=0.5):
+            return None
+        try:
+            ids, index = list(engine.ids), engine.index
+            return ids[index] if engine.active and 0 <= index < len(ids) else None
+        finally:
+            engine.lock.release()
+
     # --- status ----------------------------------------------------------------------------
     def status(self, params: dict | None = None) -> dict:
         engine = self.engine

@@ -257,6 +257,8 @@ def test_reply_prompt_sends_on_air_requests_to_review():
     # "Stand back so I can see" must not get a promise the video can't keep: hold it for the seller.
     assert "đứng xa" in rule and "KHÔNG hứa" in rule
     assert "Reply rỗng" in rule and "needs_review = true" in rule
+    # "Lên mã 3 đi" asks for another product, not an action on air: the lineup answer (rule 11), sent at once.
+    assert "'lên mã 3 đi'" in rule and "quy tắc 11" in rule and "đổi mẫu cho xem" not in rule
 
 
 def test_a_weight_only_chart_hides_height_from_the_ai():
@@ -299,10 +301,12 @@ def test_reply_prompt_reads_questions_without_question_marks():
 def test_reply_prompt_asks_back_on_ambiguous_questions_instead_of_guessing():
     from sarae_agent.studio.ai import reply_prompt
     system, data = reply_prompt("quần dài bn ạ", "Mẹ Cải Bắp", None)
-    # "bn" can be the price of the trousers alone or their length: ask back; the question goes out at once.
+    # A set sold only whole: "quần dài bn" is the trousers' length, answered at once. Sold separately too: the price
+    # of the trousers alone, or ask back when it can still mean both.
     assert "'quần dài bn'" in system and "hỏi lại" in system and "giá cả set" in system
-    rule = system.split("7.")[1].split("8.")[0]
-    assert "needs_review = false" in rule and "needs_review = true" not in rule
+    rule = system.split("\n7. ")[1].split("\n8. ")[0]
+    assert "chỉ bán cả set" in rule and "CHIỀU DÀI" in rule and "KHÔNG hỏi lại" in rule
+    assert "Mình quần" in rule and "needs_review = false" in rule
     assert json.loads(data.removeprefix("DATA:\n"))["COMMENT"] == "quần dài bn ạ"
 
 

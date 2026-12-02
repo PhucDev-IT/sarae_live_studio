@@ -187,6 +187,7 @@ function PresenterStack({ ids, presenters }: { ids: string[]; presenters: Map<st
 function LinkMedia({ media, products, presenters, disabled, onClose, onSaved }: { media: Media; products: Product[]; presenters: Presenter[]; disabled: boolean; onClose: () => void; onSaved: () => Promise<void> }) {
   const [productId, setProductId] = useState(media.product_id ?? '')
   const [selected, setSelected] = useState(() => new Set(media.presenter_ids))
+  const [wornSize, setWornSize] = useState(media.worn_size ?? '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   // Inactive presenters stay visible only when already linked, so a save never silently drops them.
@@ -202,7 +203,7 @@ function LinkMedia({ media, products, presenters, disabled, onClose, onSaved }: 
     setBusy(true)
     setError('')
     try {
-      await studioClient.updateMedia(media.id, { product_id: productId || null, presenter_ids: [...selected] })
+      await studioClient.updateMedia(media.id, { product_id: productId || null, presenter_ids: [...selected], worn_size: wornSize.trim() })
       await onSaved()
     } catch (cause) { setError(errorMessage(cause)); setBusy(false) }
   }
@@ -215,6 +216,8 @@ function LinkMedia({ media, products, presenters, disabled, onClose, onSaved }: 
         return <label key={presenter.id} className={`studio-chip${checked ? ' selected' : ''}`}><input type="checkbox" className="sr-only" checked={checked} disabled={busy} onChange={() => flip(presenter.id)} /><PresenterAvatar presenter={presenter} /><span>{presenter.name}{presenter.active ? '' : ' · tạm nghỉ'}</span>{checked && <Check size={14} />}</label>
       })}</div> : <p className="studio-muted">Chưa có người giới thiệu đang hoạt động. Thêm ở mục Người giới thiệu.</p>}
     </fieldset>
+    <label className="studio-field">Size người mẫu đang mặc trong video<input maxLength={40} value={wornSize} disabled={busy} placeholder="Ví dụ: M" onChange={event => setWornSize(event.target.value)} /></label>
+    <p className="studio-muted studio-field-note">Khách hỏi "chị mặc size gì" thì AI nói size này. Để trống thì AI tự suy từ cân nặng người mẫu và bảng size sản phẩm.</p>
     {error && <ErrorNotice message={error} />}
     {disabled && <ErrorNotice message="Studio Core đang mất kết nối. Kết nối lại trước khi lưu." />}
     <div className="studio-form-actions"><button className="studio-button" disabled={busy} onClick={onClose}>Hủy</button><button className="studio-button primary" disabled={busy || disabled} onClick={() => void save()}>{busy ? 'Đang lưu…' : 'Lưu liên kết'}</button></div>
