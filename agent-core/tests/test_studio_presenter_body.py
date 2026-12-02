@@ -110,3 +110,45 @@ def test_pre_order_mark_reaches_the_ai(studio):
     assert product_brief(studio.product_context(product["id"]), on_air_today=False)["hang_pre_order"] is True
     with pytest.raises(StudioError):
         studio.dispatch("studio.products.update", {"id": product["id"], "facts": {"pre_order": "yes"}})
+
+
+def test_voice_server_state_is_watched_without_a_refresh_button(studio, monkeypatch):
+    import threading
+    import time
+    from sarae_agent.studio import replies as replies_module
+    from test_studio_replies import FakeVoice, make_live
+    from sarae_agent.studio.replies import ReplyDesk
+
+    class Server:
+        mode, prefix = "remote", "remote:"
+
+        def __init__(self):
+            self.online, self.calls = False, 0
+            self.checked = threading.Event()
+
+        def refresh(self):
+            self.calls += 1
+            if self.calls >= 2:
+                self.checked.set()
+            return self.catalog()
+
+        def catalog(self):
+            return {"voice_options": [], "voice_server": {"online": self.online, "starting": False, "error": "",
+                                                         "mode": "remote"}}
+
+    monkeypatch.setattr(replies_module, "VOICE_WATCH_OFFLINE_SECONDS", 0.01)
+    server = Server()
+    desk = ReplyDesk(studio, FakeAI(), make_live(), FakeTikTok(), voice=FakeVoice(), clock=Clock(), start_threads=False)
+    desk.voice_server = server
+    events = []
+    desk.emit = lambda name, data: events.append(name)
+    watcher = threading.Thread(target=desk._watch_voice_server, daemon=True)
+    watcher.start()
+    assert server.checked.wait(2)  # checked again by itself while the server is off
+    server.online = True
+    deadline = time.monotonic() + 2
+    while events.count("studio.replies.changed") < 2 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    desk._stop_watch.set()
+    watcher.join(2)
+    assert events.count("studio.replies.changed") >= 2  # off, then on: the UI is told each time

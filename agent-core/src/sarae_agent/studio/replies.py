@@ -36,6 +36,9 @@ from .viewer_name import keep_oi, soft_answer, speakable_name
 from .voice_server import LocalVoiceServer, VOICE_ID
 
 log = logging.getLogger(__name__)
+# Voice server watch: while off, look again soon; while on, a light check now and then.
+VOICE_WATCH_OFFLINE_SECONDS = 15.0
+VOICE_WATCH_ONLINE_SECONDS = 120.0
 SETTING_KEY = "reply"
 VOICES = ("vi-VN-HoaiMyNeural", "vi-VN-NamMinhNeural")
 DEFAULTS = {"auto_voice": False, "auto_comment": False, "confirm_seconds": 4, "voice": VOICES[0], "rate": 0,
@@ -312,9 +315,10 @@ class ReplyDesk:
         if isinstance(listeners, list):
             listeners.append(self._on_session)
         self._threads = []
+        self._stop_watch = threading.Event()
         if start_threads:
-            threading.Thread(target=self.voice_server.refresh, name="studio-voice-catalog", daemon=True).start()
-            for target, name in ((self._ai_worker, "studio-reply-ai"), (self._scheduler, "studio-reply-send")):
+            for target, name in ((self._ai_worker, "studio-reply-ai"), (self._scheduler, "studio-reply-send"),
+                                 (self._watch_voice_server, "studio-voice-watch")):
                 thread = threading.Thread(target=target, name=name, daemon=True)
                 thread.start()
                 self._threads.append(thread)
@@ -338,6 +342,24 @@ class ReplyDesk:
 
     def _changed(self) -> None:
         self.emit("studio.replies.changed", {})
+
+    def _watch_voice_server(self) -> None:
+        """Keeps the voice server's state current without the operator pressing refresh: checked often while it is
+        off (it comes back by itself, e.g. the home PC was started later), rarely while it is on."""
+        last = None
+        while not self._stop_watch.is_set():
+            online = self.check_voice_server()
+            if online != last:
+                last = online
+                self._changed()
+            self._stop_watch.wait(VOICE_WATCH_ONLINE_SECONDS if online else VOICE_WATCH_OFFLINE_SECONDS)
+
+    def check_voice_server(self) -> bool:
+        try:
+            return bool(self.voice_server.refresh()["voice_server"]["online"])
+        except Exception:  # noqa: BLE001 - the watch must survive a broken refresh
+            log.warning("Could not check the voice server.", exc_info=True)
+            return False
 
     def _entry(self, entry_id: object) -> dict:
         if isinstance(entry_id, bool) or not isinstance(entry_id, int):
@@ -903,6 +925,7 @@ class ReplyDesk:
             raise StudioError(exc.code, exc.message) from exc
 
     def close(self) -> None:
+        self._stop_watch.set()
         with self._wake:
             self._closed = True
             self._wake.notify_all()

@@ -33,6 +33,8 @@ DEFAULT_SERVER_URL = "https://api.puns.id.vn"
 KEY_ENTROPY = b"SaraeLiveStudio/device/v1"
 CHECK_SECONDS = 6 * 3600
 RETRY_SECONDS = 10 * 60
+# Server not reachable (home PC off, tunnel down, no network): try again soon so the app comes back by itself.
+OFFLINE_RETRY_SECONDS = 30
 DEFAULT_GRACE_HOURS = 72
 # The local clock may be a little behind the time of the last check; further back is treated as tampering.
 CLOCK_BACK_TOLERANCE = 10 * 60
@@ -403,7 +405,10 @@ class StudioAccount:
                     self._last_error = None
                     self._next_check = now + RETRY_SECONDS
                 return
-            wait = exc.retry_after if exc.code == "RATE_LIMITED" and exc.retry_after else RETRY_SECONDS
+            if exc.code == "RATE_LIMITED" and exc.retry_after:
+                wait = exc.retry_after
+            else:
+                wait = OFFLINE_RETRY_SECONDS if exc.offline else RETRY_SECONDS
             log.info("Kiểm tra license chưa được (%s); dùng lần kiểm tra hợp lệ gần nhất.", exc.code)
             with self._lock:
                 self._last_error = {"code": exc.code if exc.offline else "SERVER_UNREACHABLE",

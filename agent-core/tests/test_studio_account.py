@@ -333,3 +333,30 @@ def test_dev_bypass_opens_dispatch(tmp_path, make_account):
         assert transport.dispatch("studio.presenters.list", {}) == {"presenters": []}
     finally:
         service.close()
+
+
+def test_unreachable_server_is_retried_in_seconds_and_recovers_by_itself(make_account, gateway):
+    account = activated(make_account)
+    requests = len(gateway.requests)
+    gateway.offline = True
+    make_account.clock.now += 7 * HOUR  # the 6-hourly check is due
+    account.tick()
+    assert account.status()["state"] == "offline" and len(gateway.requests) == requests + 1
+    make_account.clock.now += 10
+    account.tick()
+    assert len(gateway.requests) == requests + 1  # not hammered
+    gateway.offline = False  # the home PC / tunnel came back
+    make_account.clock.now += 25
+    account.tick()
+    assert len(gateway.requests) == requests + 2 and account.status()["state"] == "active"
+
+
+def test_server_error_that_is_not_offline_keeps_the_long_retry(make_account, gateway):
+    account = activated(make_account)
+    gateway.license_error = (400, "BAD_REQUEST")
+    make_account.clock.now += 7 * HOUR
+    account.tick()
+    requests = len(gateway.requests)
+    make_account.clock.now += 60
+    account.tick()
+    assert len(gateway.requests) == requests
