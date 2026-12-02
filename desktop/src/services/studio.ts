@@ -459,6 +459,8 @@ export const studioClient = {
   deleteOverlayAsset: (id: string) => request<{ deleted: boolean }>('studio.overlays.assets.delete', { id }),
   uploadOverlayAsset,
   deleteLiveSession: (id: string) => request<{ deleted: boolean }>('studio.live.sessions.delete', { id }),
+  /** Every viewer comment of the session and what Studio did with it, as CSV (UTF-8 with BOM for Excel). */
+  exportLiveChat: (id: string) => request<{ filename: string; count: number; csv: string }>('studio.live.chat_export', { id }),
   liveStatus: () => request<LiveStatus>('studio.live.status'),
   liveStart: (sessionId: string, mediaId?: string) => request<LiveStatus>('studio.live.start', { session_id: sessionId, ...(mediaId ? { media_id: mediaId } : {}) }),
   liveSeek: (positionMs: number) => request<LiveStatus>('studio.live.seek', { position_ms: Math.max(0, Math.round(positionMs)) }),

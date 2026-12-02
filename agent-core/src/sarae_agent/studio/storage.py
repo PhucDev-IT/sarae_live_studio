@@ -188,6 +188,30 @@ MIGRATIONS = (
         "ALTER TABLE presenters ADD COLUMN measurements TEXT NOT NULL DEFAULT ''",
         "ALTER TABLE media ADD COLUMN worn_size TEXT NOT NULL DEFAULT ''",
     )),
+    # Every viewer comment of a session with what Studio did with it (answered, skipped, held for review, why),
+    # one row per comment updated as it moves on; exported as CSV for review after the LIVE.
+    (11, (
+        """CREATE TABLE live_comments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            session_id TEXT NOT NULL REFERENCES live_sessions(id) ON DELETE CASCADE,
+            entry_key TEXT NOT NULL,
+            received_at TEXT NOT NULL,
+            username TEXT NOT NULL DEFAULT '',
+            nickname TEXT NOT NULL DEFAULT '',
+            comment TEXT NOT NULL DEFAULT '',
+            stage TEXT NOT NULL DEFAULT '',
+            intent TEXT NOT NULL DEFAULT '',
+            reply TEXT NOT NULL DEFAULT '',
+            reason TEXT NOT NULL DEFAULT '',
+            voice TEXT NOT NULL DEFAULT '',
+            comment_delivery TEXT NOT NULL DEFAULT '',
+            product_id TEXT,
+            simulated INTEGER NOT NULL DEFAULT 0 CHECK(simulated IN (0, 1)),
+            updated_at TEXT NOT NULL,
+            UNIQUE(session_id, entry_key)
+        )""",
+        "CREATE INDEX live_comments_session ON live_comments(session_id, id)",
+    )),
 )
 
 

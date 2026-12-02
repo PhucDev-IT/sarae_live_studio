@@ -24,6 +24,7 @@ import unicodedata
 from collections import deque
 from datetime import datetime, timezone
 from typing import Callable
+from uuid import uuid4
 
 from sarae_agent.config import CAMERA_SIZES
 from sarae_agent.errors import AgentError
@@ -316,6 +317,8 @@ class ReplyDesk:
             listeners.append(self._on_session)
         self._threads = []
         self._stop_watch = threading.Event()
+        # Entry numbers restart with each Core run; with this they stay one row each in the session's history.
+        self._run = uuid4().hex[:8]
         if start_threads:
             for target, name in ((self._ai_worker, "studio-reply-ai"), (self._scheduler, "studio-reply-send"),
                                  (self._watch_voice_server, "studio-voice-watch")):
@@ -453,6 +456,8 @@ class ReplyDesk:
         now = self._clock()
         text = " ".join(str(message.get("comment") or "").split())[:500]
         username = str(message.get("username") or "").strip().lstrip("@")[:60]
+        session_id = self._session_id()
+        dropped: list[dict] = []
         with self._lock:
             self._prune(now)
             self._seq += 1
@@ -462,7 +467,7 @@ class ReplyDesk:
                      "created_at": datetime.now(timezone.utc).isoformat(), "at": now, "stage": "queued",
                      "reason": "", "product_id": None, "intent": None, "reply": "", "needs_review": False,
                      "voice": None, "comment_delivery": None, "auto_at": None, "auto": [], "usage": None,
-                     "edited": False}
+                     "edited": False, "session_id": session_id}
             self.stats["received"] += 1
             account = self.service.tiktok_account() if not simulated else None
             own = account and username.casefold() in {(account.get("user_name") or "").casefold()}
@@ -489,10 +494,13 @@ class ReplyDesk:
             else:
                 self._seen_text[text_key] = now
                 while len(self._queue) >= self.MAX_QUEUE:
-                    dropped = self._entry(self._queue.popleft())
-                    self._finish(dropped, "expired", "Hàng chờ đầy; bỏ câu cũ nhất.")
+                    oldest = self._entry(self._queue.popleft())
+                    self._finish(oldest, "expired", "Hàng chờ đầy; bỏ câu cũ nhất.")
+                    dropped.append(oldest)
                 self._queue.append(entry["id"])
                 self._wake.notify_all()
+        for item in (*dropped, entry):
+            self._log(item)
         self._changed()
         return self._public(entry)
 
@@ -520,13 +528,17 @@ class ReplyDesk:
     def answer(self, entry: dict) -> None:
         settings = self.settings()
         with self._lock:
-            if self._clock() - entry["at"] > settings["max_age_seconds"]:
+            expired = self._clock() - entry["at"] > settings["max_age_seconds"]
+            if expired:
                 self._finish(entry, "expired", "Câu hỏi đã quá cũ khi tới lượt AI.")
-                self._changed()
-                return
-            entry["stage"] = "thinking"
-            # The product the timeline has pinned for the current position of the video on air.
-            entry["product_id"] = self._product_on_air()
+            else:
+                entry["stage"] = "thinking"
+                # The product the timeline has pinned for the current position of the video on air.
+                entry["product_id"] = self._product_on_air()
+        if expired:
+            self._log(entry)
+            self._changed()
+            return
         self._changed()
         try:
             params = {"comment": entry["comment"], "username": entry["nickname"] or entry["username"]}
@@ -543,6 +555,7 @@ class ReplyDesk:
         except StudioError as exc:
             with self._lock:
                 self._finish(entry, "failed", exc.message)
+            self._log(entry)
             self._changed()
             return
         with self._lock:
@@ -559,12 +572,10 @@ class ReplyDesk:
                 entry["stage"] = "skipped"
                 entry["reason"] = "AI: không cần trả lời" + (f" ({result['reason']})" if result["reason"] else "")
                 self.stats["skipped"] += 1
-                log_now = True
             else:
-                log_now = self._settle(entry, result, settings)
-        if log_now:
-            # Skipped or waiting for the operator: kept in the session log so later reviews see what the AI left.
-            self._log(entry)
+                self._settle(entry, result, settings)
+        # Every outcome goes to the session's chat history (exported as CSV): skipped, held for review, ready.
+        self._log(entry)
         self._changed()
 
     def _settle(self, entry: dict, result: dict, settings: dict) -> bool:
@@ -701,18 +712,28 @@ class ReplyDesk:
         self._log(entry)
         self._changed()
 
+    def _session_id(self) -> str | None:
+        try:
+            session = self.live._live_session() if self.live is not None else None
+        except Exception:  # noqa: BLE001 - no history is better than a lost comment
+            return None
+        return (session or {}).get("id")
+
     def _log(self, entry: dict) -> None:
-        session = self.live._live_session() if self.live is not None else None
-        if session is None:
+        """The comment and what was done with it, in the chat history of the LIVE session it arrived in."""
+        session_id = entry.get("session_id")
+        if not session_id:
             return
         try:
-            self.service.record_live_event(session["id"], "REPLY", entry.get("product_id"), {
-                "comment": entry["comment"][:200], "reply": entry["reply"][:300], "username": entry["username"],
-                "stage": entry.get("stage"), "reason": (entry.get("reason") or "")[:200],
+            self.service.record_live_comment(session_id, f"{self._run}:{entry['id']}", {
+                "received_at": entry["created_at"], "username": entry["username"], "nickname": entry["nickname"],
+                "comment": entry["comment"], "stage": entry.get("stage"), "intent": entry.get("intent"),
+                "reply": entry.get("reply"), "reason": entry.get("reason"),
                 "voice": (entry.get("voice") or {}).get("status"),
-                "comment_delivery": (entry.get("comment_delivery") or {}).get("status")})
-        except StudioError:
-            pass
+                "comment_delivery": (entry.get("comment_delivery") or {}).get("status"),
+                "product_id": entry.get("product_id"), "simulated": entry.get("simulated")})
+        except Exception:  # noqa: BLE001 - the history must never break replies on air
+            log.warning("Could not save the comment to the session chat history.", exc_info=True)
 
     # --- operator API ------------------------------------------------------------------------
     def status(self, params: dict | None = None) -> dict:
@@ -829,6 +850,7 @@ class ReplyDesk:
             if entry["id"] in self._queue:
                 self._queue.remove(entry["id"])
             self._finish(entry, "dismissed", "Bạn đã bỏ qua.")
+        self._log(entry)
         self._changed()
         return {"entry": self._public(entry)}
 

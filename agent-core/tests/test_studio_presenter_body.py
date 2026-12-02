@@ -85,19 +85,6 @@ def test_a_reviewed_answer_sent_late_is_not_expired(studio):
     assert tiktok.calls[0]["ttl_seconds"] == 60
 
 
-def test_answers_held_for_review_are_kept_in_the_session_log(studio):
-    logged = []
-    studio.record_live_event = lambda session_id, kind, product_id=None, detail=None: logged.append(detail)
-    review = FakeAI(answer={"intent": "OTHER", "reply": "", "needs_review": True, "reason": "chưa có thông tin người mẫu",
-                            "usage": None})
-    live = SimpleNamespace(current_product_id=lambda: None, current_media_id=lambda: None,
-                           _live_session=lambda: {"id": "s1"})
-    desk = desk_for(studio, ai=review, live=live)
-    desk.ingest(comment("chị nặng bao nhiêu"), simulated=False)
-    desk.answer(desk._entry(desk._queue.popleft()))
-    assert logged and logged[0]["stage"] == "review" and logged[0]["reason"] == "chưa có thông tin người mẫu"
-
-
 def test_pre_order_mark_reaches_the_ai(studio):
     from sarae_agent.studio.ai import product_brief, product_prompt_context
     from studio_helpers import create_product

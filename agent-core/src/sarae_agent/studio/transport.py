@@ -35,7 +35,7 @@ METHODS = (
     "studio.live.sessions.list", "studio.live.sessions.create", "studio.live.sessions.update",
     "studio.live.sessions.delete", "studio.live.sessions.overlay_issues", "studio.live.status", "studio.live.start",
     "studio.live.pause", "studio.live.resume", "studio.live.next", "studio.live.previous", "studio.live.seek",
-    "studio.live.stop", "studio.live.pins",
+    "studio.live.stop", "studio.live.pins", "studio.live.chat_export",
     "studio.replies.status", "studio.replies.configure", "studio.replies.chat_start", "studio.replies.chat_stop",
     "studio.replies.simulate", "studio.replies.speak", "studio.replies.send_comment", "studio.replies.cancel",
     "studio.replies.edit", "studio.replies.hold",

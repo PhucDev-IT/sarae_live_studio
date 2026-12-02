@@ -22,6 +22,7 @@ from sarae_agent.bundled import bundled_tool
 from .models import (EMPTY_FACTS, StudioError, identifier, identifier_list, presenter_fields, product_facts, short_text,
                      product_fields, tiktok_snapshot, timestamp)
 from .storage import StudioStorage, data_root
+from .chat_log import chat_csv, chat_filename
 from . import overlays as overlay_rules
 from .overlays import image_info
 from sarae_agent.overlay import schedule as overlay_schedule
@@ -182,6 +183,7 @@ class StudioService:
                 "studio.presenters.create": (self._create_presenter, {"name", "description", "active", "height_cm", "weight_kg", "measurements"}),
                 "studio.presenters.update": (self._update_presenter, {"id", "name", "description", "active", "height_cm", "weight_kg", "measurements"}),
                 "studio.presenters.delete": (self._delete_presenter, {"id"}),
+                "studio.live.chat_export": (self._export_chat, {"id"}),
                 "studio.media.list": (self._list_media, {"product_id", "presenter_id"}),
                 "studio.media.import": (self._import_media, {"source_path", "product_id", "presenter_ids"}),
                 "studio.media.update": (self._update_media, {"id", "product_id", "presenter_ids", "worn_size"}),
@@ -595,6 +597,48 @@ class StudioService:
                 connection.execute("""DELETE FROM live_events WHERE session_id = ? AND id NOT IN
                     (SELECT id FROM live_events WHERE session_id = ? ORDER BY id DESC LIMIT 3000)""",
                                    (session_id, session_id))
+
+    MAX_SESSION_COMMENTS = 20000
+
+    def record_live_comment(self, session_id: str, entry_key: str, fields: dict) -> None:
+        """One viewer comment of the session and what Studio did with it; the same comment updates its row."""
+        columns = ("received_at", "username", "nickname", "comment", "stage", "intent", "reply", "reason", "voice",
+                   "comment_delivery", "product_id", "simulated")
+        limits = {"comment": 500, "reply": 500, "reason": 300, "username": 80, "nickname": 80}
+        values = {}
+        for key in columns:
+            value = fields.get(key)
+            if key == "simulated":
+                values[key] = int(bool(value))
+            elif key == "product_id":
+                values[key] = value if isinstance(value, str) else None
+            else:
+                values[key] = str(value or "")[:limits.get(key, 60)]
+        with self._lock:
+            if self._closed:
+                return
+            with self._storage.transaction() as connection:
+                inserted = connection.execute(
+                    f"""INSERT INTO live_comments(session_id, entry_key, {", ".join(columns)}, updated_at)
+                        VALUES (?, ?, {", ".join("?" for _ in columns)}, ?)
+                        ON CONFLICT(session_id, entry_key) DO UPDATE SET
+                        {", ".join(f"{key} = excluded.{key}" for key in columns if key != "received_at")},
+                        updated_at = excluded.updated_at""",
+                    (session_id, entry_key[:80], *values.values(), timestamp())).rowcount
+                if inserted:
+                    # Bounded per session: a session replayed for months drops its oldest comments.
+                    connection.execute(
+                        """DELETE FROM live_comments WHERE session_id = ? AND id <= (SELECT id FROM live_comments
+                           WHERE session_id = ? ORDER BY id DESC LIMIT 1 OFFSET ?)""",
+                        (session_id, session_id, self.MAX_SESSION_COMMENTS))
+
+    def _export_chat(self, params: dict) -> dict:
+        """The session's chat as CSV (Excel opens it: UTF-8 with BOM), oldest first."""
+        session = self._session_row(identifier(params.get("id"), "id"))
+        rows = self._storage.connection.execute(
+            """SELECT c.*, p.name AS product_name FROM live_comments c LEFT JOIN products p ON p.id = c.product_id
+               WHERE c.session_id = ? ORDER BY c.id""", (session["id"],)).fetchall()
+        return {"filename": chat_filename(session), "count": len(rows), "csv": chat_csv(rows)}
 
     def live_events(self, session_id: str, limit: int = 30) -> list[dict]:
         with self._lock:

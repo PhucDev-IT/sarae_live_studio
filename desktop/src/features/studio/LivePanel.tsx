@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { AlertTriangle, ArrowDown, ArrowUp, Check, CircleStop, Film, FlaskConical, Layers, ListVideo, MonitorPlay, Pause, Pencil, Pin, PinOff, Play, Plus, Radio, Repeat, Settings2, SkipBack, SkipForward, Trash2, X } from 'lucide-react'
+import { AlertTriangle, ArrowDown, ArrowUp, Check, CircleStop, Download, Film, FlaskConical, Layers, ListVideo, MonitorPlay, Pause, Pencil, Pin, PinOff, Play, Plus, Radio, Repeat, Settings2, SkipBack, SkipForward, Trash2, X } from 'lucide-react'
 import { studioClient, type LiveSession, type AudioOutput, type LiveStatus, type Media, type ObsStatus, type Product, type VideoOrder } from '../../services/studio'
 import { clock } from './MarkerEditor'
 import { ReplyDesk } from './ReplyDesk'
@@ -68,6 +68,20 @@ export function LivePanel({ products, media, disabled, visible, onNotice }: Prop
     finally { setBusy('') }
   }
   const live = status?.active ? status : null
+  const [exporting, setExporting] = useState('')
+  // Read-only, so allowed while a session plays: the shop reviews what viewers asked during or after the LIVE.
+  const exportChat = async (session: LiveSession) => {
+    if (exporting || disabled) return
+    setExporting(session.id)
+    setError('')
+    try {
+      const result = await studioClient.exportLiveChat(session.id)
+      if (!result.count) { onNotice(`Phiên "${session.title}" chưa có bình luận nào được lưu.`); return }
+      downloadText(result.csv, result.filename, 'text/csv;charset=utf-8')
+      onNotice(`Đã xuất ${result.count} bình luận ra file ${result.filename} (thư mục Tải xuống).`)
+    } catch (cause) { setError(errorMessage(cause)) }
+    finally { setExporting('') }
+  }
   const realPins = status?.pins.real ?? false
 
   return <>
@@ -106,6 +120,7 @@ export function LivePanel({ products, media, disabled, visible, onNotice }: Prop
             {isLive ? <span className="studio-live-badge"><i />Đang phát</span> : <span className={`studio-tag ${session.status === 'ended' ? 'neutral' : 'honey'}`}>{session.status === 'ended' ? 'Đã kết thúc' : 'Chưa phát'}</span>}
             <div className="studio-actions">
               {!isLive && <button className="studio-button primary" disabled={disabled || !!busy || !!live || !videos.length || missing > 0} title={live ? 'Đang có phiên khác phát' : 'Bắt đầu phát'} onClick={() => void act('start:' + session.id, () => studioClient.liveStart(session.id), realPins ? 'Đã bắt đầu phát, ghim thật theo mốc.' : 'Đã bắt đầu phát (chạy thử ghim).')}><Play size={15} fill="currentColor" />{busy === 'start:' + session.id ? 'Đang mở…' : 'Phát'}</button>}
+              <button className="studio-button ghost icon-only" disabled={disabled || !!exporting} aria-label={`Xuất lịch sử chat của ${session.title}`} title="Xuất lịch sử chat (CSV, mở bằng Excel)" onClick={() => void exportChat(session)}><Download size={16} className={exporting === session.id ? 'studio-spin' : ''} /></button>
               <button className="studio-button ghost icon-only" disabled={disabled} aria-label={`Sửa ${session.title}`} title="Sửa phiên" onClick={() => setEditing(session)}><Pencil size={16} /></button>
               <button className="studio-button ghost icon-only danger" disabled={disabled || isLive} aria-label={`Xóa ${session.title}`} title={isLive ? 'Dừng phiên trước khi xóa' : 'Xóa phiên'} onClick={() => setDeleting(session)}><Trash2 size={16} /></button>
             </div>
@@ -342,4 +357,13 @@ function ObsSettings({ status, live, onClose, onChanged, onNotice }: { status: O
         ? <button className="studio-button primary" disabled={live || !!busy || !host.trim() || !mediaInput.trim()}>{busy === 'save' ? 'Đang lưu…' : busy === 'save-connect' ? 'Đã lưu · đang kết nối…' : 'Lưu & kết nối'}</button>
         : <button className="studio-button primary" disabled={live || !!busy || !audio}>{busy === 'mode' ? 'Đang lưu…' : modeChanged && audio?.voice_output === 'obs' ? 'Chuyển sang OBS' : 'Lưu cách phát'}</button>}</div>
   </form></Modal>
+}
+
+function downloadText(text: string, filename: string, type: string) {
+  const url = URL.createObjectURL(new Blob([text], { type }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
