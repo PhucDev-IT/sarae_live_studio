@@ -20,7 +20,7 @@ BY_WEIGHT = [{key: value for key, value in row.items() if not key.startswith("he
     ("M59 nặng 52", (159, 52)), ("1m65 70k vừa k", (165, 70)), ("60kg 1.6", (160, 60)), ("45ki m50 ạ", (150, 45)),
     ("52 ky 1m6", (160, 52)), ("1m55, 55kf", (155, 55)), ("56 kg cao 158 chị muốn mặc sai vừa", (158, 56)),
     ("Em M53 ,47kg em nên mặc Size bao nhiêu ạ", (153, 47)), ("m52-46kg mặc suze gì ạ", (152, 46)),
-    ("size M 50kg được không", (None, 50)), ("Mk 54kg mac sz hi", (None, 54)), ("1m50 mặc bị dài k ạ", (150, None)),
+    ("size M 50kg được không", (None, 50)), ("m6 47.8kg mặc sz nào", (160, 47.8)), ("1m55 52,5 kg", (155, 52.5)), ("Mk 54kg mac sz hi", (None, 54)), ("1m50 mặc bị dài k ạ", (150, None)),
     # prices and order notes are not a body
     ("đã săn 179k", (None, None)), ("Da san 177", (None, None)), ("139k", (None, None)), ("Mã 5 đi b", (None, None)),
 ])
@@ -50,8 +50,8 @@ def test_weight_picks_the_size_and_height_adjusts_it(height, weight, size, remar
     result = advise(CHART, height, weight)
     assert result["size"] == size and result.get("dan_them") == remark
     assert result["ly_do"].startswith(size + " · ")
-    if remark:
-        assert result["so_do"] == next(row["note"] for row in CHART if row["size"] == size)
+    # Never the measurements: on LIVE they made the answer long (and cut off in the 100-character comment).
+    assert "so_do" not in result
 
 
 def test_the_reason_reads_at_a_glance():
@@ -87,3 +87,27 @@ def test_numbers_from_the_viewers_earlier_comment_count():
     assert advice_for("đã săn 179k", [{"khach": "52kg", "shop": "M", "cung_mau_dang_live": True}], CHART) is None
     # Another product's numbers are not reused.
     assert advice_for("49kg", [{**history[0], "cung_mau_dang_live": False}], CHART) == advise(CHART, None, 49)
+
+
+def test_a_height_alone_asks_for_the_weight():
+    # Live, 02/12: 'M7 muốn mặc s dc k' was answered 'Mình cao 1m70 mặc size L vừa nha.' from the height alone.
+    advice = advice_for("M7 muốn mặc s dc k", None, CHART)
+    assert advice == {"can_hoi_can_nang": True, "ly_do": "chỉ có chiều cao 1m70, cần cân nặng để tư vấn size"}
+    assert advice_for("1m65 e", None, CHART)["can_hoi_can_nang"] is True
+    # A length question with a height is answered from the chart (rule 7), not with a weight question.
+    assert advice_for("Quần dài bn ạ, em 1m75 ạ", None, CHART) is None
+    # Without heights or weights in the chart there is nothing to compute.
+    assert advice_for("M7 muốn mặc s dc k", None, [{"size": "S"}]) is None
+
+
+@pytest.mark.parametrize("text, wanted, verdict", [
+    ("M7 55kg muốn mặc s dc k", "S", "nho_hon"), ("57kg m62 mặc L có được", "L", "vua"),
+    ("1m6 50kg mặc L được không", "L", "lon_hon"), ("47.8kg lấy M được k", "M", "vua"),
+])
+def test_a_size_the_viewer_asks_about_is_compared_with_the_fit(text, wanted, verdict):
+    advice = advice_for(text, None, CHART)
+    assert advice["size_khach_hoi"] == wanted and advice["so_voi_size_vua"] == verdict
+
+
+def test_a_height_after_m_is_not_an_asked_size():
+    assert advice_for("sz m55 50kg", None, CHART).get("size_khach_hoi") is None

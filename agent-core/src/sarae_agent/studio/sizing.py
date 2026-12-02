@@ -56,7 +56,7 @@ def parse_body(text: str) -> tuple[int | None, float | None]:
         if free(match):
             take_height(match, match.group(1))
     # weight with a unit: 44kg, 45ki, 52 ky, 62 cân, 48 49kg (the larger), 55kf
-    for match in re.finditer(r"(?<!\d)(\d{2,3}(?:[.,]5)?)\s*(?:-?\s*(\d{2,3})\s*)?" + _UNIT, t):
+    for match in re.finditer(r"(?<!\d)(\d{2,3}(?:[.,]\d)?)\s*(?:-?\s*(\d{2,3})\s*)?" + _UNIT, t):
         if free(match):
             value = float((match.group(2) or match.group(1)).replace(",", "."))
             if weight is None and 25 <= value <= 150:
@@ -119,8 +119,8 @@ def _rows(sizes) -> list[dict] | None:
 def advise(sizes, height: float | None, weight: float | None, *, length_asked: bool = False) -> dict | None:
     """The size for this viewer, or None when the chart or the numbers are not enough to compute it safely.
 
-    Result: size (or sizes for a choice), dan_them ('dai' / 'ngan' when the height is well outside the size),
-    so_do (the chart note of that size, e.g. 'quần dài 99 cm'), ngoai_bang ('nang_hon' / 'nhe_hon') with the chart's
+    Result: size (or sizes for a choice), dan_them ('dai' / 'ngan' when the height is well outside the size; no
+    measurements: said on LIVE they made the answer long and cut off at 100 characters), ngoai_bang ('nang_hon' / 'nhe_hon') with the chart's
     limit, and ly_do for the seller (never said to the viewer).
     """
     rows = _rows(sizes)
@@ -168,8 +168,6 @@ def advise(sizes, height: float | None, weight: float | None, *, length_asked: b
             why += f" · cao {_cm(height)} {'thấp' if height < low_h else 'cao'} hơn {row['size']} {off:g}cm"
         elif length_asked:
             result["dan_them"] = "vua"
-        if row["note"] and "dan_them" in result:
-            result["so_do"] = row["note"]
     result["ly_do"] = f"{row['size']} · {why}"
     return result
 
@@ -187,4 +185,33 @@ def advice_for(comment: str, history: list[dict] | None, sizes) -> dict | None:
         h, w = parse_body(str(turn.get("khach") or ""))
         height = height if height is not None else h
         weight = weight if weight is not None else w
-    return advise(sizes, height, weight, length_asked=asks_length(comment))
+    rows = _rows(sizes)
+    if rows and weight is None and height is not None and not asks_length(comment):
+        # Weight picks the size: from a height alone ('M7 muốn mặc s dc k') the AI once chose L by height. Ask instead.
+        return {"can_hoi_can_nang": True, "ly_do": f"chỉ có chiều cao {_cm(height)}, cần cân nặng để tư vấn size"}
+    result = advise(sizes, height, weight, length_asked=asks_length(comment))
+    wanted = asked_size(comment, rows)
+    if result and wanted and result.get("size"):
+        # 'mặc S được không': the answer is about S, compared with the size that fits.
+        labels = [row["size"].casefold() for row in rows]
+        fit = result["size"] if isinstance(result["size"], list) else [result["size"]]
+        place = [labels.index(size.casefold()) for size in fit]
+        asked = labels.index(wanted.casefold())
+        result["size_khach_hoi"] = wanted
+        result["so_voi_size_vua"] = ("vua" if min(place) <= asked <= max(place)
+                                     else "nho_hon" if asked < min(place) else "lon_hon")
+        result["ly_do"] += f" · khách hỏi {wanted}: " + {"vua": "vừa", "nho_hon": "nhỏ hơn",
+                                                       "lon_hon": "lớn hơn"}[result["so_voi_size_vua"]]
+    return result
+
+
+_ASKED_SIZE = re.compile(r"(?<![^\W\d_])(?:mặc|mac|lấy|lay|size|sz|sai|zai|siz|sài)\s*(xxl|2xl|3xl|xl|xs|s|m|l)"
+                         r"(?![^\W\d_])(?!\s?\d)")
+
+
+def asked_size(comment: str, rows: list[dict] | None) -> str | None:
+    """The chart size the viewer asks about: 'muốn mặc s dc k', 'mặc L có được', 'lấy M nha'."""
+    match = _ASKED_SIZE.search(_fold(comment))
+    if not match or not rows:
+        return None
+    return next((row["size"] for row in rows if row["size"].casefold() == match.group(1)), None)
