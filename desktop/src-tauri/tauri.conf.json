@@ -2,7 +2,7 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Sarae Live Studio",
   "mainBinaryName": "SaraeAgent",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "identifier": "vn.sarae.agent",
   "build": {
     "beforeDevCommand": "npm run dev",
