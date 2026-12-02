@@ -142,6 +142,13 @@ def product_prompt_context(product: dict | None) -> dict | None:
                 row["gia_goc"] = _money(v["listed"]) if (v["listed"] or 0) > (v["sale"] or 0) else None
             rows.append({key: value for key, value in row.items() if value is not None})
         context["bien_the"] = rows
+        if len(prices) == 1:
+            # One price for every variant: the product page is read later than the console list, so its price wins
+            # over a stale one kept on the product (a set relisted from 349.889đ to 299.889đ).
+            price = next(iter(prices))
+            listed = max((v["listed"] or 0 for v in buyable if v["sale"] == price), default=0)
+            context["gia_ban"] = _money(price)
+            context["gia_goc"] = _money(listed) if listed > price else None
         if len(prices) > 1:
             # Variants priced differently: one price (often the cheap bait variant) is never the product's price.
             context["gia_ban"] = context["gia_goc"] = None
@@ -158,7 +165,8 @@ def _money(value) -> str | None:
 
 
 def _stock(stock) -> str | None:
-    return None if stock is None else ("hết hàng" if stock == 0 else f"còn {stock}")
+    """In stock or not, never the count: read on LIVE, "còn 950" sounds like the shop's warehouse, not an answer."""
+    return None if stock is None else ("hết hàng" if stock == 0 else "còn hàng")
 
 
 def _variant_rows(variants) -> list[dict]:
@@ -254,7 +262,9 @@ def reply_prompt(comment: str, username: str, product: dict | None, *, shop: dic
         "(ví dụ 'Mẫu này đang giảm từ 289k còn 179k ạ.'); chỉ có gia_ban thì nói giá đang bán, không bịa thêm ưu đãi. "
         "Có bien_the thì dùng gia_goc và gia_ban của đúng biến thể khách hỏi.\n"
         "4c. PRODUCT.bien_the là từng biến thể đang bán (mau, size, gia_ban, gia_goc, ton_kho). Khách nói rõ màu/size thì "
-        "báo đúng giá và tồn kho của biến thể đó; biến thể 'hết hàng' thì nói hết và gợi ý biến thể còn hàng. "
+        "báo đúng giá của biến thể đó và còn hàng hay hết; biến thể 'hết hàng' thì nói hết và gợi ý biến thể còn hàng. "
+        "KHÔNG BAO GIỜ nói số lượng tồn kho (không viết 'còn 950', 'còn 5 cái'). Khách nói không thấy màu/size trong giỏ "
+        "mà biến thể đó còn hàng thì bảo khách bấm vào sản phẩm trong giỏ hàng rồi chọn phân loại màu/size đó. "
         "PRODUCT có khoang_gia nghĩa là các biến thể khác giá nhau: KHÔNG BAO GIỜ lấy giá một biến thể (nhất là giá rẻ nhất) "
         "làm giá chung của mẫu. Khách hỏi giá mà chưa nói màu/size thì làm theo CACH_BAO_GIA_CHUNG: 'khoang_gia' = nói "
         "khoảng giá (ví dụ 'Mẫu này từ 99k đến 189k tùy loại ạ.'); 'hoi_lai' = hỏi khách muốn màu/size nào để shop báo đúng "
@@ -298,6 +308,17 @@ def reply_prompt(comment: str, username: str, product: dict | None, *, shop: dic
         "10. SHOP.chinh_sach là lời của chính shop (giao hàng, đổi trả, kiểm hàng, thanh toán): dùng như dữ kiện chắc chắn "
         "(trừ khách phàn nàn đơn chậm: làm theo 2c), "
         "needs_review = false. SHOP.hoi_dap là câu trả lời mẫu của shop: khi khách hỏi đúng ý đó thì trả lời theo nội dung ấy.\n"
+        "10b. Khách CHƯA đặt hỏi bao lâu thì nhận hàng: 'đặt nào có', 'đặt bao giờ có', 'nào nhận được', 'mấy hôm có', "
+        "'đặt miền nam/hà nội/sài gòn nào có', 'ship mấy ngày'. 'nào có' ở đây là BAO GIỜ CÓ HÀNG, không phải hỏi còn size "
+        "hay màu nào. Trả lời thời gian giao theo SHOP (chinh_sach hoặc hoi_dap; khách nói vùng nào mà SHOP có thời gian "
+        "riêng cho vùng đó thì dùng đúng số đó); PRODUCT.hang_pre_order = true thì nói thêm hàng pre-order cần vài hôm "
+        "chuẩn bị. SHOP không có thời gian giao thì reply rỗng, needs_review = true, reason 'chưa có thời gian giao'; "
+        "đã trả lời thì needs_review = false.\n"
+        "10c. Khách hỏi bao giờ shop GỬI ĐƠN ĐI: 'nay đặt mai có đi hàng không', 'đặt hôm nay bao giờ gửi', 'mai gửi luôn "
+        "không'. Trả lời đúng ý đó trước: SHOP có nói thời gian gửi đơn (chinh_sach hoặc hoi_dap) thì nói theo đó; không "
+        "có thì KHÔNG hứa ngày gửi cụ thể, chỉ nói shop đóng gói gửi sớm nhất có thể (pre-order thì cần vài hôm chuẩn bị), "
+        "rồi nói thời gian giao theo SHOP nếu có. Không đáp mỗi thời gian giao mà bỏ qua câu khách hỏi. "
+        "needs_review = false.\n"
         "11. Khách hỏi một mẫu khác PRODUCT: tìm trong MAU_KHAC theo tên, màu hay đặc điểm khách nói. Tìm thấy thì tư vấn nhanh "
         "1 câu bằng dữ kiện ở đó, rồi nói hôm nay shop đang LIVE mẫu PRODUCT; nếu co_trong_buoi_live_hom_nay = false thì nói mẫu "
         "đó shop sẽ LIVE sau. Không tìm thấy mẫu khách nói (ví dụ 'mã 2', 'mẫu lúc nãy') thì nói nhẹ nhàng hôm nay shop đang LIVE "

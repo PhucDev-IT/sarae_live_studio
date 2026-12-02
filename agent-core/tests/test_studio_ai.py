@@ -390,7 +390,7 @@ def test_product_brief_shape():
     assert bare == {"ten": "Áo", "gia_ban": None, "ton_kho": None, "mau": None, "size": None,
                     "co_trong_buoi_live_hom_nay": False}
     assert product_brief({"name": "Quần", "price": 99000, "stock_num": 4, "facts": None},
-                         on_air_today=False)["ton_kho"] == "còn 4"
+                         on_air_today=False)["ton_kho"] == "còn hàng"
 
 
 def test_reply_drops_a_sentence_with_a_price_the_product_does_not_have(studio):
@@ -429,3 +429,13 @@ def test_reply_that_only_promises_to_check_back_goes_to_review(studio):
     # Even small talk that was emptied by the check goes to the operator: the model meant to say something.
     ai, _ = ai_for(studio, {"intent": "OTHER", "reply": "Shop báo lại sau nha.", "needs_review": False, "reason": ""})
     assert ai.reply({"comment": "ok shop"})["needs_review"] is True
+
+
+def test_reply_prompt_reads_when_will_it_arrive_and_when_will_it_ship():
+    from sarae_agent.studio.ai import reply_prompt
+    system, _ = reply_prompt("Đặt nào có ạ", "", None)
+    # "nào có" is "when will I get it", not "which size is left".
+    assert "10b." in system and "'đặt nào có'" in system and "BAO GIỜ CÓ HÀNG" in system
+    assert "'đặt miền nam/hà nội/sài gòn nào có'" in system
+    # "nay đặt mai có đi hàng không" is about when the parcel leaves: answer that, never promise a day without data.
+    assert "10c." in system and "'nay đặt mai có đi hàng không'" in system and "KHÔNG hứa ngày gửi cụ thể" in system

@@ -51,7 +51,7 @@ def test_differently_priced_variants_never_give_one_price(studio):
     # The bait 9k is the console's single price: it must not be said as the price of the shirt.
     assert context["gia_ban"] is None and context["gia_goc"] is None
     assert context["khoang_gia"] == "9.000đ - 189.000đ"
-    assert context["bien_the"][0] == {"mau": "Đen", "size": "M", "ton_kho": "còn 5", "gia_ban": "189.000đ",
+    assert context["bien_the"][0] == {"mau": "Đen", "size": "M", "ton_kho": "còn hàng", "gia_ban": "189.000đ",
                                       "gia_goc": "250.000đ"}
     assert context["bien_the"][1]["ton_kho"] == "hết hàng"
     assert allowed_money(context) >= {9000, 189000, 250000}
@@ -67,7 +67,28 @@ def test_out_of_stock_variants_do_not_widen_the_range(studio):
     # One price among what can be bought: the console price stays, variants carry colour, size and stock only.
     assert context["gia_ban"] == "99.000đ" and "khoang_gia" not in context
     assert context["bien_the"] == [{"mau": "Trắng", "size": "S", "ton_kho": "hết hàng"},
-                                   {"mau": "Trắng", "size": "M", "ton_kho": "còn 3"}]
+                                   {"mau": "Trắng", "size": "M", "ton_kho": "còn hàng"}]
+
+
+def test_one_variant_price_replaces_a_stale_product_price(studio):
+    # Relisted on TikTok: the product kept 349.889đ, the product page now reads 299.889đ for every variant.
+    product = next(iter(synced(studio, tiktok_row("SÉT 3 MÓN BỘ GIÓ", price_text="349.889₫")).values()))
+    rows = [{"color": "Đen", "size": "M", "stock": 950, "sale_price": 299889, "price": 399000},
+            {"color": "Đen", "size": "L", "stock": 0, "sale_price": 299889, "price": 399000}]
+    studio.set_setting("product_detail:" + product["id"], detail(product["tiktok_product_id"], rows))
+    context = product_prompt_context(studio.product_context(product["id"]))
+    assert context["gia_ban"] == "299.889đ" and context["gia_goc"] == "399.000đ" and "khoang_gia" not in context
+    assert 349889 not in allowed_money(context)
+    assert product_brief(studio.product_context(product["id"]), on_air_today=True)["gia_ban"] == "299.889đ"
+
+
+def test_the_ai_never_sees_the_stock_count(studio):
+    product = next(iter(synced(studio, tiktok_row("Áo")).values()))
+    rows = [{"color": "Đen", "size": "M", "stock": 950, "sale_price": 189000, "price": None}]
+    studio.set_setting("product_detail:" + product["id"], detail(product["tiktok_product_id"], rows))
+    system, user = reply_prompt("k thấy có sz m màu đen ạ", "", studio.product_context(product["id"]))
+    assert "950" not in user and '"còn hàng"' in user
+    assert "KHÔNG BAO GIỜ nói số lượng tồn kho" in system and "chọn phân loại" in system
 
 
 def test_variants_of_another_tiktok_product_are_ignored(studio):
