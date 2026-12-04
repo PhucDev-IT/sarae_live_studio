@@ -42,6 +42,7 @@ METHODS = (
     "studio.replies.dismiss", "studio.replies.stop_voice", "studio.replies.voices", "studio.replies.voices_start",
     "studio.replies.audio", "studio.replies.audio_configure", "studio.replies.audio_test",
     "studio.account.status", "studio.account.activate", "studio.account.check", "studio.account.deactivate",
+    "studio.phone.status", "studio.phone.configure", "studio.phone.invite", "studio.phone.revoke",
 )
 ACCOUNT_METHODS = {name: name.rsplit(".", 1)[-1] for name in METHODS if name.startswith("studio.account.")}
 # Answered without a license: the account screen itself, Core status, and stopping playback (never harmful).
@@ -62,6 +63,8 @@ AI_METHODS = {"studio.ai.config": "config", "studio.ai.configure": "configure", 
               "studio.ai.delete_key": "delete_key", "studio.ai.test": "test", "studio.ai.reply": "reply",
               "studio.ai.product_analyze": "product_analyze", "studio.ai.shop": "shop",
               "studio.ai.shop_save": "shop_save"}
+# Android Live Studio phones over Studio Link (studio/phone.py); the page polls status, so no studio.changed.
+PHONE_METHODS = {name: name.rsplit(".", 1)[-1] for name in METHODS if name.startswith("studio.phone.")}
 MAX_UPLOAD = 20 * 1024**3
 DEFAULT_ORIGINS = frozenset({"http://127.0.0.1:1420", "http://localhost:1420"})
 
@@ -87,6 +90,7 @@ class StudioTransport:
         self.live = None  # StudioLive, attached by the runtime
         self.replies = None  # ReplyDesk, attached by the runtime
         self.account = None  # StudioAccount, attached by the runtime; None (tests, tools) means no license gate
+        self.phone = None  # StudioPhone, attached by the runtime
 
     def _thumbnail_url(self, product: dict) -> dict:
         has_thumbnail = product.pop("has_thumbnail", False)
@@ -171,6 +175,10 @@ class StudioTransport:
             if self.replies is None:
                 raise StudioError("REPLIES_UNAVAILABLE", "Bàn trả lời chưa sẵn sàng trong Studio Core.")
             return getattr(self.replies, REPLY_METHODS[method])(params)
+        if method in PHONE_METHODS:
+            if self.phone is None:
+                raise StudioError("PHONE_UNAVAILABLE", "Phần điện thoại chưa sẵn sàng trong Studio Core.")
+            return getattr(self.phone, PHONE_METHODS[method])(params)
         if method in LIVE_METHODS:
             if self.live is None:
                 raise StudioError("LIVE_UNAVAILABLE", "Bộ phát LIVE chưa sẵn sàng trong Studio Core.")

@@ -20,6 +20,7 @@ import threading
 from pathlib import Path
 from typing import Callable
 
+from sarae_agent.config import phone_output
 from sarae_agent.errors import AgentError
 
 from .models import StudioError, identifier
@@ -264,7 +265,7 @@ class StudioLive:
         status =self.obs.inspect() if self.obs.status().get("connected") else self.obs.status()
         cfg = self.config.get().obs
         driver = None
-        if self.obs.virtual:
+        if self.obs.virtual and not phone_output(self.config.get()):  # the phone needs no camera driver
             from sarae_agent.obs import camera_driver
             driver = camera_driver.status()
         return {**status, "dual_mode": cfg.dual_mode, "source_a": cfg.source_a, "source_b": cfg.source_b,
@@ -371,12 +372,31 @@ class StudioLive:
                                                        media_ids=ids, video_order=session["video_order"]))
             self.scheduler.load(session["id"], self._timeline(session))
             self.overlay.request_sync()
+            self._phone_presync(ids)
             session = self.service.set_live_status(session["id"], "live")
             self.service.record_live_event(session["id"], "STARTED", None,
                                            {"pins": "real" if self.real_pins() else "rehearsal"})
             self._session_changed(session, True)
             self.emit("studio.live.changed", {"reason": "started"})
             return self.status()
+
+    def _phone_presync(self, ids: list[str]) -> None:
+        """Phone output: the session's videos go to the phones in the background, the one on air and the next
+        first, so a switch never waits for a download. Never raises."""
+        if not phone_output(self.config.get()):
+            return
+        try:
+            engine = self.engine
+            with engine.lock:
+                current = engine.ids[engine.index] if 0 <= engine.index < len(engine.ids) else None
+                following = engine._plan_next(engine.index) if current is not None else None  # remembered: the
+                upcoming = engine.ids[following] if following is not None else None           # engine plays it next
+            order = [m for m in dict.fromkeys([current, upcoming, *ids]) if m is not None]
+            files = [path.resolve() for path in map(self._resolve, order) if path is not None]
+            from sarae_agent.phone.feed import presync
+            presync(self.config, files)
+        except Exception:  # noqa: BLE001 - each file is still synced when it is needed
+            log.exception("Phone pre-sync failed")
 
     def _control(self, action: str, *args) -> dict:
         with self._lock:
@@ -418,6 +438,9 @@ class StudioLive:
                     self.engine.stop()
                 except AgentError as exc:
                     error = exc  # the engine is stopped either way; OBS may still show the last frame
+            if phone_output(self.config.get()):
+                from sarae_agent.phone.feed import presync
+                presync(self.config, [])  # what is still queued for the phones is no longer needed
             if session is not None:
                 session = self.service.set_live_status(session["id"], "ended", reason)
                 self.service.record_live_event(session["id"], "STOPPED", None, {"reason": reason})

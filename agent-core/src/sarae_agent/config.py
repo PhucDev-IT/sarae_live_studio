@@ -96,6 +96,11 @@ class Paths:
         return self._dir("overlay-cache")
 
     @property
+    def phone(self) -> Path:
+        """Studio Link server state: devices and token hashes (SQLite), TLS certificate and key."""
+        return self.root / "phone"
+
+    @property
     def legacy_data(self) -> Path:
         """Folder used by the retired backend/agent runtime (PyInstaller build of backend)."""
         return self.root / "data"
@@ -129,8 +134,10 @@ class ObsConfig(BaseModel):
 class AudioConfig(BaseModel):
     """How the LIVE plays. "obs": OBS plays the video and the voice (Media Source obs.voice_input). "device": no OBS
     on the PC (8 GB RAM); Studio plays the video to a virtual camera (obs/camera.py) and its sound and the voice to
-    a Windows output, e.g. VB-CABLE "CABLE Input"; TikTok LIVE Studio takes the camera and "CABLE Output"."""
-    voice_output: Literal["obs", "device"] = "obs"
+    a Windows output, e.g. VB-CABLE "CABLE Input"; TikTok LIVE Studio takes the camera and "CABLE Output".
+    "phone": no OBS either; an Android Live Studio phone paired over Studio Link plays the video files itself and the
+    voice (sarae_agent/phone); one output at a time."""
+    voice_output: Literal["obs", "device", "phone"] = "obs"
     # Device names as Windows shows them; "" is the Windows default output.
     device: str = Field(default="", max_length=200)
     # Optional second device (headphones) playing the same voice for the operator; "" is none.
@@ -142,6 +149,15 @@ class CameraConfig(BaseModel):
     frame): 720p (720x1280) keeps a weak PC light, 1080p (1080x1920) is sharper."""
     size: Literal["720p", "1080p"] = "720p"
     fps: int = Field(default=30, ge=15, le=60)
+
+
+class PhoneConfig(BaseModel):
+    """Studio Link server for Android Live Studio phones (sarae_agent/phone). Off until the operator turns it on.
+    The phone listener binds ``host:port`` with a self-signed certificate whose pin goes into the pairing QR."""
+    enabled: bool = False
+    name: str = Field(default="Sarae Live Studio", min_length=1, max_length=80)
+    host: str = Field(default="0.0.0.0", max_length=100)
+    port: int = Field(default=8453, ge=1024, le=65535)
 
 
 CAMERA_SIZES = {"720p": (720, 1280), "1080p": (1080, 1920)}  # width x height, both 9:16
@@ -191,12 +207,19 @@ class AgentConfig(BaseModel):
     agent: AgentOptions = Field(default_factory=AgentOptions)
     timeline: TimelineConfig = Field(default_factory=TimelineConfig)
     overlay: OverlayConfig = Field(default_factory=OverlayConfig)
+    phone: PhoneConfig = Field(default_factory=PhoneConfig)
 
 
 def obs_free(config: "AgentConfig") -> bool:
     """This PC runs TikTok LIVE Studio without OBS: Studio plays the video to a virtual camera and the sound to a
-    sound device, with obs/virtual.py standing in for OBS."""
-    return config.audio.voice_output == "device"
+    sound device, with obs/virtual.py standing in for OBS. Also with "phone": the same stand-in keeps the clock and
+    the phone plays the video."""
+    return config.audio.voice_output in ("device", "phone")
+
+
+def phone_output(config: "AgentConfig") -> bool:
+    """The LIVE plays on a paired Android Live Studio phone (sarae_agent/phone)."""
+    return config.audio.voice_output == "phone"
 
 
 class ConfigError(ValueError):

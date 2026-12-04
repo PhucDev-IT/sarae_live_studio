@@ -22,6 +22,11 @@ dependencies = [
     # Voice straight to a sound device (e.g. VB-CABLE) when TikTok LIVE Studio runs without OBS.
     "miniaudio>=1.59,<2",
     "pyvirtualcam>=0.12,<1",
+    # Studio Link server for Android Live Studio phones (sarae_agent/phone/gateway): HTTPS + WSS on the LAN.
+    "fastapi>=0.115,<1",
+    "uvicorn>=0.35,<1",
+    "websockets>=14,<18",
+    "cryptography>=43,<52",
 ]
 
 [project.optional-dependencies]

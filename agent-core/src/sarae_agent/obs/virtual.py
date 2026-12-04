@@ -6,6 +6,9 @@ timeline, the pins at their markers - through this stand-in: it answers the raw 
 sends (``send(request, data, raw=True)``) with the media inputs, scene items and media states PlaybackEngine expects,
 and keeps the video clock from the wall clock. The camera feed follows that clock, so a pin at 00:42 fires the
 second the camera shows 00:42. Requests that only change how OBS looks succeed and do nothing.
+
+With config.audio.voice_output = "phone" the same clock drives an Android Live Studio phone instead of the camera
+(phone/feed.py): the phone plays the original file itself, following every change of the clock as it happens.
 """
 from __future__ import annotations
 
@@ -15,6 +18,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
+from sarae_agent.config import phone_output
 from sarae_agent.obs.camera import CameraFeed, Target
 
 log = logging.getLogger("sarae.obs")
@@ -69,14 +73,40 @@ class VirtualObs:
         self._transforms: dict[int, dict] = {}
         self._durations: dict[str, int | None] = {}
         self._media_name = config.get().obs.media_input
-        self._feed = (feed or CameraFeed)(config, self.now_playing)  # feed=lambda *_: None in tests: no camera
+        self._custom_feed = feed  # feed=lambda *_: None in tests: no camera
+        self._phone = phone_output(config.get())
+        self._feed = self._make_feed()
+
+    def _make_feed(self):
+        if self._custom_feed is not None:
+            return self._custom_feed(self._config, self.now_playing)
+        if self._phone:
+            from sarae_agent.phone.feed import PhoneFeed
+            return PhoneFeed(self._config, self.now_playing, looping=self.looping)
+        return CameraFeed(self._config, self.now_playing)
+
+    def follow_mode(self) -> None:
+        """The output changed between the virtual camera and the phone: the other feed follows the same clock."""
+        phone = phone_output(self._config.get())
+        if phone == self._phone or self._custom_feed is not None:
+            return
+        old, self._feed = self._feed, None
+        if old is not None:
+            old.close()
+        self._phone = phone
+        self._feed = self._make_feed()
 
     # --- the obsws-python client surface ObsController uses ----------------------------------
     def send(self, request: str, data: dict | None = None, raw: bool = True) -> dict:
         handler = getattr(self, "_" + request, None)
         with self._lock:
             self._sync_inputs()
-            return handler(data or {}) if handler else {}
+            result = handler(data or {}) if handler else {}
+        if request.startswith(("Set", "Trigger")):
+            poke = getattr(self._feed, "poke", None)
+            if poke is not None:  # the phone follows a change at once, not at its next tick
+                poke()
+        return result
 
     def disconnect(self) -> None:
         pass  # kept across reconnects: the video on the camera goes on
@@ -88,6 +118,12 @@ class VirtualObs:
 
     def camera_status(self) -> dict | None:
         return self._feed.status() if self._feed is not None else None
+
+    def looping(self) -> bool:
+        """The video input loops by itself (OBS "Loop"); the playback engine sets it off and plays the next itself."""
+        with self._lock:
+            media = self._inputs.get(self._media_name)
+            return bool(media is not None and media.settings.get("looping"))
 
     def now_playing(self) -> Target | None:
         """What the camera should show now (the camera feed asks about fps times a second)."""

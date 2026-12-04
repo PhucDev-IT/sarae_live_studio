@@ -6,7 +6,8 @@ They wait in a short queue and a single worker speaks them in order:
   * the MP3 is cached by provider, model, voice, settings, rate and text;
   * it plays on the OBS input named in config.obs.voice_input (a Media Source with audio in the mixer), or, with
     config.audio.voice_output = "device", straight to a Windows sound device (local_audio.py: VB-CABLE for TikTok LIVE
-    Studio without OBS, where Studio plays the video to a virtual camera). The next sentence starts only when the previous one ended, so voices never overlap;
+    Studio without OBS, where Studio plays the video to a virtual camera), or with "phone" on the paired Android Live
+    Studio phones (phone/voice.py). The next sentence starts only when the previous one ended, so voices never overlap;
   * an `intro` (viewer names, e.g. "Lan với Hoa ơi,") is spoken just before the sentence as its own file, so the
     sentence body - the same answer for many viewers - stays one cached file;
   * while the voice speaks, the video inputs are lowered by DUCK_DB and restored when the queue is empty. The levels
@@ -74,6 +75,7 @@ class VoiceEngine(JobVoiceMixin):
         self._interrupt = threading.Event()
         self._ducked: dict[str, float] = {}
         self._local: LocalAudioPlayer | None = None
+        self._phone = None  # PhoneVoicePlayer, made when the output is "phone"
         self._playing_out = None  # the output of the sentence playing now (OBS or the sound device)
         self.current: dict | None = None
         self.last: dict | None = None
@@ -87,11 +89,18 @@ class VoiceEngine(JobVoiceMixin):
 
     @property
     def _out(self):
-        """Where sentences play: the OBS voice input, or a Windows sound device (VB-CABLE) when OBS is not used."""
-        if self._device_output:
+        """Where sentences play: the OBS voice input, a Windows sound device (VB-CABLE) when OBS is not used, or the
+        paired Android Live Studio phones (phone/voice.py)."""
+        output = self._config.get().audio.voice_output
+        if output == "device":
             if self._local is None:
                 self._local = LocalAudioPlayer(self._config)
             return self._local
+        if output == "phone":
+            if self._phone is None:
+                from sarae_agent.phone.voice import PhoneVoicePlayer
+                self._phone = PhoneVoicePlayer(self._config)
+            return self._phone
         return self._obs
 
     # --- synthesis -----------------------------------------------------------------------
@@ -317,6 +326,8 @@ class VoiceEngine(JobVoiceMixin):
                 thread.join(timeout=3)
         if self._local is not None:
             self._local.close()
+        if self._phone is not None:
+            self._phone.close()
 
     # --- worker --------------------------------------------------------------------------
     def _ensure_worker(self) -> None:
@@ -430,7 +441,8 @@ class VoiceEngine(JobVoiceMixin):
             self.last = {**base, "status": "spoken", "media_state": media.get("state"),
                          "duration_ms": int((self._clock() - item["queued_at"]) * 1000)}
             log.info("Đã đọc TTS (%s ký tự) qua %s", len(item["text"]),
-                     "thiết bị âm thanh" if self._local is not None and self._out is self._local
+                     "thiết bị âm thanh" if self._local is not None and out is self._local
+                     else "điện thoại" if self._phone is not None and out is self._phone
                      else f"nguồn OBS '{item['source']}'")
         except AgentError as exc:
             self.stats["failed"] += 1

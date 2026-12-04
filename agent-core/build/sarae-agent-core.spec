@@ -39,6 +39,19 @@ hidden += ["sarae_agent.studio.__main__", "sarae_agent.studio.service", "sqlite3
 hidden += ["miniaudio", "_miniaudio", "_cffi_backend"]
 # Virtual camera without OBS (obs/camera.py) imports pyvirtualcam lazily; keep its native backends.
 hidden += collect_submodules("pyvirtualcam")
+# Studio Link server for Android phones (phone/gateway): uvicorn picks its HTTP/WebSocket protocol, loop and
+# lifespan classes by import string, and websockets imports its modules lazily.
+hidden += [
+    "uvicorn.logging",
+    "uvicorn.loops", "uvicorn.loops.auto", "uvicorn.loops.asyncio",
+    "uvicorn.protocols", "uvicorn.protocols.utils",
+    "uvicorn.protocols.http", "uvicorn.protocols.http.auto", "uvicorn.protocols.http.h11_impl",
+    "uvicorn.protocols.http.flow_control",
+    "uvicorn.protocols.websockets", "uvicorn.protocols.websockets.websockets_sansio_impl",
+    "uvicorn.lifespan", "uvicorn.lifespan.on", "uvicorn.lifespan.off",
+    "h11",
+]
+hidden += collect_submodules("websockets")
 
 a = Analysis(
     [os.path.join(SRC, "sarae_agent", "__main__.py")],

@@ -88,7 +88,7 @@ export function LivePanel({ products, media, disabled, visible, onNotice }: Prop
     <div className="studio-page-heading">
       <div><h1>Phiên LIVE</h1><p>Phát video qua OBS; sản phẩm được ghim đúng lúc video giới thiệu nó.</p></div>
       <div className="studio-actions">
-        <button className={`studio-obs-chip ${obs?.connected ? 'ok' : 'off'}`} onClick={() => setObsOpen(true)} title="Cách phát LIVE: dùng OBS hoặc camera ảo (không OBS)"><MonitorPlay size={16} />{obs?.virtual ? (obs.camera?.state === 'ready' ? 'Camera ảo' : 'Camera ảo · chưa sẵn sàng') : obs?.connected ? `OBS ${obs.obs_version ?? ''}`.trim() : 'OBS chưa kết nối'}<Settings2 size={14} /></button>
+        <button className={`studio-obs-chip ${obs?.connected ? 'ok' : 'off'}`} onClick={() => setObsOpen(true)} title="Cách phát LIVE: OBS, camera ảo (không OBS) hoặc điện thoại"><MonitorPlay size={16} />{obs?.camera && 'kind' in obs.camera && obs.camera.kind === 'phone' ? phoneChip(obs.camera.state) : obs?.virtual ? (obs.camera?.state === 'ready' ? 'Camera ảo' : 'Camera ảo · chưa sẵn sàng') : obs?.connected ? `OBS ${obs.obs_version ?? ''}`.trim() : 'OBS chưa kết nối'}<Settings2 size={14} /></button>
         <button className="studio-button primary" disabled={disabled} onClick={() => setEditing('new')}><Plus size={17} />Tạo phiên</button>
       </div>
     </div>
@@ -294,7 +294,7 @@ function ObsSettings({ status, live, onClose, onChanged, onNotice }: { status: O
     try {
       const next = await studioClient.audioConfigure({ voice_output: audio.voice_output, device: audio.device, monitor_device: audio.monitor_device, camera_size: audio.camera_size })
       const obsNext = await studioClient.obsStatus()
-      if (mounted.current) { setAudio(next); setSavedMode(next.voice_output); setCurrent(obsNext); onChanged(obsNext); onNotice(next.voice_output === savedMode ? 'Đã lưu cách phát.' : next.voice_output === 'device' ? 'Đã chuyển sang camera ảo (không dùng OBS).' : 'Đã chuyển sang dùng OBS.') }
+      if (mounted.current) { setAudio(next); setSavedMode(next.voice_output); setCurrent(obsNext); onChanged(obsNext); onNotice(next.voice_output === savedMode ? 'Đã lưu cách phát.' : next.voice_output === 'device' ? 'Đã chuyển sang camera ảo (không dùng OBS).' : next.voice_output === 'phone' ? 'Đã chuyển sang phát qua điện thoại.' : 'Đã chuyển sang dùng OBS.') }
     } catch (cause) { if (mounted.current) setError(errorMessage(cause)) }
     finally { if (mounted.current) setBusy('') }
   }
@@ -366,4 +366,8 @@ function downloadText(text: string, filename: string, type: string) {
   link.download = filename
   link.click()
   setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+function phoneChip(state: 'ready' | 'waiting' | 'locked' | 'error'): string {
+  return state === 'ready' ? 'Điện thoại' : state === 'locked' ? 'Điện thoại · đang tự điều khiển' : state === 'error' ? 'Điện thoại · lỗi' : 'Điện thoại · chưa sẵn sàng'
 }

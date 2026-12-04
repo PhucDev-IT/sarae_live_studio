@@ -854,7 +854,7 @@ class ReplyDesk:
         self._changed()
         return {"entry": self._public(entry)}
 
-    # --- voice output (OBS or a sound device such as VB-CABLE) -------------------------------
+    # --- voice output (OBS, a sound device such as VB-CABLE, or a paired phone) -----------------
     def audio(self, params: dict | None = None) -> dict:
         """Where the voice plays and the output devices Windows has now."""
         if params:
@@ -876,7 +876,7 @@ class ReplyDesk:
         unknown = set(params) - {"voice_output", "device", "monitor_device", "camera_size"}
         if unknown:
             raise StudioError("VALIDATION_ERROR", "Unexpected parameters.", {"fields": sorted(map(str, unknown))})
-        if "voice_output" in params and params["voice_output"] not in ("obs", "device"):
+        if "voice_output" in params and params["voice_output"] not in ("obs", "device", "phone"):
             raise StudioError("VALIDATION_ERROR", "Đường phát giọng không hợp lệ.", {"field": "voice_output"})
         for key in ("device", "monitor_device"):
             if key in params and (not isinstance(params[key], str) or len(params[key]) > 200):
@@ -887,7 +887,10 @@ class ReplyDesk:
         before = current.audio.voice_output
         switching = params.get("voice_output", before) != before
         if switching and self.live.engine.active:
-            raise StudioError("SESSION_LIVE", "Dừng phiên LIVE trước khi đổi giữa OBS và không dùng OBS.")
+            raise StudioError("SESSION_LIVE", "Dừng phiên LIVE trước khi đổi cách phát (OBS, camera ảo hay điện thoại).")
+        if switching and params["voice_output"] == "phone" and not current.phone.enabled:
+            raise StudioError("PHONE_DISABLED", "Bật máy chủ điện thoại ở trang Điện thoại trước khi chọn phát qua "
+                              "điện thoại.", {"field": "voice_output"})
         resizing = params.get("camera_size", current.camera.size) != current.camera.size
         if resizing and self.live.engine.active:  # TikTok would lose the camera while it reopens at the new size
             raise StudioError("SESSION_LIVE", "Dừng phiên LIVE trước khi đổi chất lượng camera.")
@@ -898,7 +901,9 @@ class ReplyDesk:
             self.live.config.update(patch)
         except Exception as exc:  # noqa: BLE001 - ConfigError names the field
             raise StudioError("VALIDATION_ERROR", f"Cài đặt âm thanh không hợp lệ: {str(exc)[:160]}") from exc
-        if switching:  # the video clock now comes from OBS, or from VirtualObs: reconnect and reload the engine
+        # The video clock now comes from OBS, or from VirtualObs (no OBS: the virtual camera or the phone, each with
+        # its own feed): reconnect and reload the engine.
+        if switching:
             self.live.obs.reconnect_later()
             engine = self.live.engine
             engine.config = engine.store.load()

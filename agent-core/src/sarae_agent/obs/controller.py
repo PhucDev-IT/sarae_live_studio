@@ -90,6 +90,8 @@ class ObsController:
             from sarae_agent.obs.virtual import VirtualObs
             if self._virtual is None:  # kept across reconnects: the clock of a video playing goes on
                 self._virtual = VirtualObs(self._config)
+            else:  # virtual camera <-> phone: the same clock, the other feed
+                self._virtual.follow_mode()
             return self._virtual
         if self._virtual is not None:  # back to OBS: free the virtual camera and the video's sound
             self._virtual.close()

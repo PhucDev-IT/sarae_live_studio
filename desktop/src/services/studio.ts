@@ -124,9 +124,10 @@ export interface LiveOverlayStatus {
   error: { code?: string; message: string } | null
   source_name: string
 }
-/** How the LIVE plays: OBS, or no OBS (Studio plays the video to a virtual camera, the sound to VB-CABLE). */
+/** How the LIVE plays: OBS, no OBS (Studio plays the video to a virtual camera, the sound to VB-CABLE), or a paired
+ * Android Live Studio phone (Studio Link). One at a time. */
 export interface AudioOutput {
-  voice_output: 'obs' | 'device'
+  voice_output: 'obs' | 'device' | 'phone'
   device: string
   monitor_device: string
   /** Size of the virtual camera without OBS, always portrait 9:16: 720p = 720x1280, 1080p = 1080x1920. */
@@ -135,12 +136,44 @@ export interface AudioOutput {
   cable_device: string | null
   error: string | null
 }
+/** One Android Live Studio phone paired over Studio Link (studio.phone.status). Never carries tokens. */
+export interface PhoneDevice {
+  device_id: string
+  name: string
+  app_version: string
+  online: boolean
+  last_seen_at: string | null
+  /** healthy | degraded | error, as the phone reports it. */
+  health: string | { state?: string } | null
+  control_locked: boolean
+  lock_reason: string | null
+  revision: number | null
+  program_scene: string | null
+  sources: { id: string; state: string; kind: string }[]
+}
+export interface PhoneStatus {
+  enabled: boolean
+  running: boolean
+  error: string | { code?: string; message?: string } | null
+  link_url: string | null
+  pair_url: string | null
+  tls_pin: string | null
+  devices: PhoneDevice[]
+  name: string
+  port: number
+  voice_output: AudioOutput['voice_output']
+}
+/** A single-use pairing invite; `qr` is the JSON text to show as a QR code. */
+export interface PhoneInvite { code: string; expires_at: string; qr: string }
 export interface ObsStatus {
   connected: boolean
   /** No OBS on this PC: Studio plays the video to a virtual camera itself. */
   virtual?: boolean
   /** The virtual camera without OBS: ready (driver found), missing (no driver) or error. */
-  camera?: { state: 'starting' | 'ready' | 'missing' | 'error'; camera: string | null; error: string | null; width?: number; height?: number } | null
+  camera?: { state: 'starting' | 'ready' | 'missing' | 'error'; camera: string | null; error: string | null; width?: number; height?: number }
+    /** Phone mode (voice_output "phone"): the feed that drives the paired phones instead of a camera. */
+    | { kind: 'phone'; state: 'ready' | 'waiting' | 'locked' | 'error'; error: string | null }
+    | null
   /** The OBS Virtual Camera driver without OBS: installed, or can be installed from the installer's copy. */
   camera_driver?: { installed: boolean; path: string | null; can_install: boolean } | null
   state: string
@@ -473,6 +506,10 @@ export const studioClient = {
   audioConfigure: (input: Partial<Pick<AudioOutput, 'voice_output' | 'device' | 'monitor_device' | 'camera_size'>>) => request<AudioOutput>('studio.replies.audio_configure', { ...input }),
   /** Plays one test sentence on these devices without saving them. */
   audioTest: (device: string, monitorDevice: string) => request<AudioOutput>('studio.replies.audio_test', { device, monitor_device: monitorDevice }),
+  phoneStatus: () => request<PhoneStatus>('studio.phone.status'),
+  phoneConfigure: (input: Partial<Pick<PhoneStatus, 'enabled' | 'name' | 'port'>>) => request<PhoneStatus>('studio.phone.configure', { ...input }),
+  phoneInvite: () => request<PhoneInvite>('studio.phone.invite'),
+  phoneRevoke: (deviceId: string) => request<PhoneStatus>('studio.phone.revoke', { device_id: deviceId }),
   repliesChatStart: (username?: string) => request<ReplyDeskStatus>('studio.replies.chat_start', username ? { username } : {}),
   repliesSimulate: (comment: string, username?: string) => request<{ entry: ReplyEntry }>('studio.replies.simulate', { comment, ...(username ? { username } : {}) }),
   replyAction: (action: 'speak' | 'send_comment' | 'cancel' | 'dismiss' | 'edit' | 'hold', id: number, text?: string) => request<{ entry: ReplyEntry }>(`studio.replies.${action}`, { id, ...(text !== undefined ? { text } : {}) }),

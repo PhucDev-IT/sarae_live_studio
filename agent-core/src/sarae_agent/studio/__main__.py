@@ -20,6 +20,7 @@ from sarae_agent.studio.account import StudioAccount
 from sarae_agent.studio.remote_voice import voice_backend
 from sarae_agent.studio.ai import StudioAI
 from sarae_agent.studio.live import StudioLive
+from sarae_agent.studio.phone import StudioPhone
 from sarae_agent.studio.replies import ReplyDesk
 from sarae_agent.studio.tiktok import TikTokConnector
 from sarae_agent.studio.transport import METHODS, StudioHTTPServer, StudioTransport
@@ -67,6 +68,7 @@ def run(args: argparse.Namespace) -> int:
     live = None
     replies = None
     account = None
+    phone = None
     try:
         root = data_root(Path(args.data_dir) if args.data_dir else None)
         lock = RuntimeLock(root)
@@ -80,6 +82,9 @@ def run(args: argparse.Namespace) -> int:
         live = transport.live = StudioLive(service, emit=transport.emit)
         live.tiktok = tiktok
         live.start_watchdog()
+        phone = transport.phone = StudioPhone(live.config, live_running=transport.live_running)
+        # Android Live Studio phones (config.phone.enabled): own thread, so a slow certificate never delays startup.
+        threading.Thread(target=phone.start, name="studio-phone-start", daemon=True).start()
         replies = transport.replies = ReplyDesk(service, ai, live, tiktok, emit=transport.emit,
                                                 voice_server=voice_backend(account))
         account.start()  # startup + 6-hourly license checks on their own thread; never blocks startup
@@ -155,6 +160,8 @@ def run(args: argparse.Namespace) -> int:
             replies.close()
         if live:
             live.close()
+        if phone:
+            phone.close()
         if tiktok:
             tiktok.close()
         if ipc:
