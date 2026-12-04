@@ -68,6 +68,7 @@ FAILED_RETRY = 5.0
 HOLD_SECONDS = 1.0        # sought while paused: the frame of the new second shows, then it is held
 RETRY_MIN, RETRY_MAX = 1.0, 10.0
 SYNC_RETRY = 10.0          # a file that did not sync is tried again this long after
+SESSION_RETRY = 30.0       # a session file that did not sync (phone full, link down) is queued again this long after
 VIDEO_SYNC_TIMEOUT = 1800.0
 SYNC_IDLE_EXIT = 30.0
 PRELOAD_LEAD_MS = 3000     # the next video starts decoding this long before the one on air ends
@@ -304,6 +305,17 @@ class AssetSyncer:
         for path in session:
             self.request(device_id, path, urgent=False)
 
+    def retry_session(self, device_id: str) -> None:
+        """Queue again, in the background, the session files this phone refused or failed to get (its storage was
+        full, the link dropped): without this the next video would wait for its download at the switch."""
+        now = self.clock()
+        with self._cond:
+            due = [path for path in self._session
+                   if (error := self._errors.get((device_id, path))) is not None
+                   and now >= error[1] + SESSION_RETRY - SYNC_RETRY]
+        for path in due:
+            self.request(device_id, path, urgent=False)
+
     # --- hub listener ----------------------------------------------------------------------
     def on_device_connected(self, device_id: str) -> None:
         # A new link session: the gateway sends assets.sync again (instant for files the phone keeps).
@@ -504,6 +516,7 @@ class _Device:
                     return
             self.error = None  # a failed new slot sets it again while it stays failed
             self._follow(self.feed._target(), now)
+            hub.syncer.retry_session(self.id)
             self.backoff = RETRY_MIN
         except PhoneError as exc:
             if exc.code == "control_locked":

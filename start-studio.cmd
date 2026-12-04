@@ -57,7 +57,8 @@ exit /b 0
 
 rem ---------------------------------------------------------------------------
 :web
-netstat -ano | findstr /r /c:":1420 .*LISTENING" >nul && (
+rem Chi 127.0.0.1:1420 la cua Studio (du an khac co the nghe [::1]:1420).
+netstat -ano | findstr /r /c:"127\.0\.0\.1:1420 .*LISTENING" >nul && (
   echo Studio dang chay roi. Mo %URL%
   start "" "%URL%"
   goto :done

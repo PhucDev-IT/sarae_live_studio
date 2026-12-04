@@ -647,6 +647,23 @@ def test_presync_sends_the_session_files_in_order_and_to_a_phone_that_connects_l
     assert len([e for e in phone.ensured[count:] if e[0] == DEV]) == 0, "already on the phone: no second sync"
 
 
+def test_a_session_file_the_phone_refused_is_tried_again_in_the_background(rig, files):
+    feed, phone, clock, play = rig
+    phone.refuse_assets.add("sha-vay-hoa")  # the phone's storage was full
+    presync(ConfigStore(), [Path(files["ao-thun"]), Path(files["vay-hoa"])])
+    play("ao-thun")
+    feed.tick()
+    refused = len([e for e in phone.ensured if e == (DEV, ["sha-vay-hoa"])])
+    assert refused == 1
+    phone.refuse_assets.clear()  # room made on the phone
+    clock.now += 10
+    feed.tick()
+    assert len([e for e in phone.ensured if e == (DEV, ["sha-vay-hoa"])]) == refused, "not hammered every few seconds"
+    clock.now += 25
+    feed.tick()
+    assert feed._hub.syncer.synced(DEV, files["vay-hoa"]) == "sha-vay-hoa", "the next video arrives before the switch"
+    assert feed.status()["devices"][0]["sync_error"] is None
+
 def test_presync_runs_in_the_background(phone, files):
     import threading
     import time
