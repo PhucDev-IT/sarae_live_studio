@@ -138,6 +138,7 @@ class StudioLive:
         overlay = self.config.get().overlay
         if overlay.port == 17891 or overlay.source_name == "Sarae Overlay":
             self.config.update({"overlay": {"port": STUDIO_OVERLAY_PORT, "source_name": STUDIO_OVERLAY_SOURCE}})
+        self.phone_overlay = None  # PhoneOverlay while a LIVE plays on phones
         self.overlay = OverlayService(self.config, self.obs.request,
                                       lambda: self.obs.status().get("connected", False) and not self.obs.virtual,
                                       self._video_sources, self._overlay_snapshot, service.overlay_image,
@@ -388,6 +389,12 @@ class StudioLive:
         self.engine.early_swap = phone
         if not phone:
             return
+        try:  # the overlays, drawn as pictures on this PC, above the video on the phones
+            if self.phone_overlay is None:
+                from sarae_agent.phone.overlay import PhoneOverlay
+                self.phone_overlay = PhoneOverlay(self.config, self.overlay)
+        except Exception:  # noqa: BLE001 - the LIVE goes on without overlays
+            log.exception("Phone overlays could not start")
         try:
             from sarae_agent.phone.feed import set_upcoming
 
@@ -456,6 +463,7 @@ class StudioLive:
                 from sarae_agent.phone.feed import presync, set_upcoming
                 presync(self.config, [])  # what is still queued for the phones is no longer needed
                 set_upcoming(self.config, None)
+            self._close_phone_overlay()
             if session is not None:
                 session = self.service.set_live_status(session["id"], "ended", reason)
                 self.service.record_live_event(session["id"], "STOPPED", None, {"reason": reason})
@@ -585,7 +593,16 @@ class StudioLive:
             return {"state": "error", "error": {"message": "Không đọc được trạng thái overlay"}}
         return {"state": state.get("state"), "visible": state.get("visible"), "overlay_count": state.get("overlay_count"),
                 "active_overlays": state.get("active_overlays"), "error": state.get("error"),
-                "source_name": self.config.get().overlay.source_name}
+                "source_name": self.config.get().overlay.source_name,
+                "phone": self.phone_overlay.status() if self.phone_overlay is not None else None}
+
+    def _close_phone_overlay(self) -> None:
+        overlay, self.phone_overlay = self.phone_overlay, None
+        if overlay is not None:
+            try:
+                overlay.close()  # takes our overlay layers off the phones
+            except Exception:  # noqa: BLE001
+                log.exception("Phone overlays did not close cleanly")
 
     # --- lifecycle -------------------------------------------------------------------------
     def start_watchdog(self) -> None:
@@ -605,6 +622,7 @@ class StudioLive:
                 self.stop(reason="core_stopped")
         except Exception:  # noqa: BLE001 - shutdown must continue
             log.warning("Could not stop the LIVE session cleanly on shutdown")
+        self._close_phone_overlay()
         try:
             self.overlay.close()  # hides our overlay; never touches the video
         except Exception:  # noqa: BLE001

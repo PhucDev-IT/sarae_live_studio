@@ -19,7 +19,7 @@ import './overlay-renderer.css'
  *
  * Images: only asset URLs and product photos from the scene, filtered by `safeImageUrl` (signed `/api/…` or https).
  */
-export default function OverlayRenderer({scene:source, mediaId, positionMs, iteration = 0, apiBase, animate = true, placeholders = false, className, children}:{
+export default function OverlayRenderer({scene:source, mediaId, positionMs, iteration = 0, apiBase, animate = true, placeholders = false, only, className, children}:{
   scene:OverlayScene; mediaId:string|null; positionMs:number
   /** Loop of the video: a random schedule draws its own plan per loop (overlaySchedule). */
   iteration?:number
@@ -29,6 +29,9 @@ export default function OverlayRenderer({scene:source, mediaId, positionMs, iter
   animate?:boolean
   /** Show a dashed box where an image is not chosen or cannot load (editor); OBS leaves it empty. */
   placeholders?:boolean
+  /** Draw only this overlay (its index in `scene.overlays`), whatever the clock: the Studio phone output takes each
+   * overlay as a still picture. */
+  only?:number
   className?:string
   /** Drawn above the canvas, in the container's coordinates (editor handles, guides). */
   children?:ReactNode
@@ -48,8 +51,9 @@ export default function OverlayRenderer({scene:source, mediaId, positionMs, iter
     observer.observe(el)
     return ()=>observer.disconnect()
   },[])
-  const scene = sceneAt(source, mediaId, positionMs, iteration)
-  const shown = shownAt(scene.overlays, mediaId, positionMs)
+  const scene = only === undefined ? sceneAt(source, mediaId, positionMs, iteration) : source
+  const shown = only === undefined ? shownAt(scene.overlays, mediaId, positionMs)
+    : source.overlays[only] ? [{overlay:source.overlays[only], index:only}] : []
   return <div ref={root} className={'ovr-root' + (className ? ' ' + className : '')}>
     <div className="ovr-canvas" style={{width:CANVAS.width, height:CANVAS.height, transform:`translate(${box.left}px, ${box.top}px) scale(${box.scale})`, visibility:box.scale ? 'visible' : 'hidden'}}>
       {shown.map(({overlay, index})=><OverlayBox key={overlay.id ?? 'i' + index} overlay={overlay} scene={scene} positionMs={positionMs} animate={animate} apiBase={apiBase} placeholders={placeholders}/>)}

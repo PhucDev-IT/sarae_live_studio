@@ -26,7 +26,7 @@ const BUILD = (document.querySelector('script[type="module"]') as HTMLScriptElem
 const api = (path:string, extra = '') => `${path}?t=${encodeURIComponent(token)}${extra}`
 
 /** Every image the scene can show, as the renderer will request it. */
-function sceneImages(scene:OverlayScene, apiBase:string){
+export function sceneImages(scene:OverlayScene, apiBase:string){
   const urls = [...Object.values(scene.assets).map(a=>a.url), ...Object.values(scene.products).map(p=>p.image_url)]
   return [...new Set(urls.map(u=>safeImageUrl(u, apiBase)).filter((u):u is string=>!!u))]
 }
@@ -43,7 +43,7 @@ const within = <T,>(promise:Promise<T>, ms:number, fallback:T) => Promise.race([
 
 /** Load every image fully (onload, not decode(): OBS keeps a hidden Browser Source's page in the background, where
  * decode() may wait until it is shown). Each image has a time limit; one that fails or times out is reported. */
-async function preload(urls:string[]){
+export async function preload(urls:string[]){
   const missing:string[] = []
   await Promise.all(urls.map(async url=>{
     const loaded = await within(new Promise<boolean>(resolve=>{

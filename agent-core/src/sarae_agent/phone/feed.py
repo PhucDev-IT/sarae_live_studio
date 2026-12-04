@@ -679,8 +679,10 @@ class _Device:
 
     def _control_current(self, slot: _Slot, target, now: float) -> None:
         if not slot.visible:  # set up hidden by an older version, or hidden by the phone's user
-            ops = [{"op": "item.upsert", "scene_id": SCENE, "item": self._item(slot, True)}] if not slot.in_scene \
-                else [{"op": "item.set", "scene_id": SCENE, "item_id": slot.item, "visible": True}]
+            if not slot.in_scene:  # at the bottom: Studio's overlays are drawn above the video
+                ops = [{"op": "item.upsert", "scene_id": SCENE, "item": self._item(slot, True), "index": 0}]
+            else:
+                ops = [{"op": "item.set", "scene_id": SCENE, "item_id": slot.item, "visible": True}]
             self._patch(ops + ([{"op": "audio.set", "source_id": slot.source, "muted": False}] if slot.muted else []))
             slot.visible = slot.in_scene = True
             slot.muted = False
@@ -801,8 +803,9 @@ class _Device:
         gain = _gain(target)
         name = _name(self.feed._hub.syncer.path_of(asset)) or asset
         if slot.preload == asset and slot.ready:
-            # Prepared: its first frame is ready. On top, playing, and the old slot removed, in one go.
-            ops = [{"op": "item.upsert", "scene_id": SCENE, "item": self._item(slot, True)},
+            # Prepared: its first frame is ready. Shown, playing, and the old slot removed, in one go (videos stay at the
+            # bottom of the scene: Studio's overlays are drawn above them).
+            ops = [{"op": "item.upsert", "scene_id": SCENE, "item": self._item(slot, True), "index": 0},
                    {"op": "audio.set", "source_id": slot.source, "gain": round(gain, 4), "muted": False}]
             old = current if current is not None and current is not slot else None
             if old is not None:

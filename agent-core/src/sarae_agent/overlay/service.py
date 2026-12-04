@@ -70,6 +70,24 @@ def shown_in(scene: dict, media_id: str | None, position_ms: int, iteration: int
     return [] if now is None else [overlays[now["index"]]]
 
 
+def fade_of(overlay: dict, elapsed_ms: int, duration_ms: int) -> float:
+    """Opacity of an overlay `elapsed_ms` into an appearance of `duration_ms` (web: overlayModel.animationState; every
+    animation there fades in and out, slides and zoom also move, which a still picture cannot)."""
+    def length(key: str) -> int:
+        animation = overlay.get(key) or {}
+        return 0 if animation.get("name", "fade") == "none" else int(animation.get("duration_ms", 0) or 0)
+
+    in_ms, out_ms = length("animation_in"), length("animation_out")
+    if in_ms > 0 and elapsed_ms < in_ms:
+        progress = elapsed_ms / in_ms
+    elif out_ms > 0 and elapsed_ms > duration_ms - out_ms:
+        progress = (duration_ms - elapsed_ms) / out_ms
+    else:
+        return 1.0
+    progress = min(1.0, max(0.0, progress))
+    return 1 - (1 - progress) ** 3
+
+
 def snapshot_problem(snapshot: dict) -> str | None:
     """Why a snapshot cannot be shown (limits), None when it can."""
     overlays = snapshot.get("overlays") or []
@@ -262,6 +280,46 @@ class OverlayService:
                     self._plan = (key, schedule.plan_of(scene, media_id, iteration))
                 plan = self._plan[1]
             return [o.get("id") for o in shown_in(scene, media_id, self.clock.get("position_ms", 0), iteration, plan)]
+
+    def still_stage(self) -> dict | None:
+        """The revision a still renderer should draw now (the Studio phone output, which has no Browser Source):
+        the one waiting for READY, else the active one. ``{revision, pending, overlays}``."""
+        with self._lock:
+            staged = self.pending or self.active
+            if staged is None:
+                return None
+            return {"revision": staged["revision"], "pending": staged is self.pending,
+                    "overlays": list(staged["scene"].get("overlays") or [])}
+
+    MAX_AHEAD_MS = 1500
+
+    def still_view(self) -> dict:
+        """What a phone shows now: the active revision and its overlays on screen at the playback position (advanced
+        like the OBS page while playing, at most MAX_AHEAD_MS), bottom first, each ``{index, opacity}`` where opacity
+        follows the in/out animation (every animation fades: the phone has no slide or zoom)."""
+        with self._lock:
+            now = self._now()
+            active = self.active
+            if active is None or not self._wanted(now, renderer=False):
+                return {"revision": active["revision"] if active else None, "shown": []}
+            view = self._clock_view(now)
+            if view is None:
+                return {"revision": active["revision"], "shown": []}
+            position = view["position_ms"] + (min(view["age_ms"], self.MAX_AHEAD_MS) if view["playing"] else 0)
+            scene, media_id, iteration = active["scene"], view.get("media_id"), view.get("iteration", 0)
+            overlays = scene.get("overlays") or []
+            if schedule.is_planned_scene(scene):
+                key = (active["revision"], media_id, iteration)
+                if self._plan is None or self._plan[0] != key:
+                    self._plan = (key, schedule.plan_of(scene, media_id, iteration))
+                now_in = next((a for a in self._plan[1] if a["start_ms"] <= position < a["end_ms"]), None)
+                shown = [] if now_in is None else [(now_in["index"], now_in["start_ms"], now_in["end_ms"] - now_in["start_ms"])]
+            else:
+                index_of = {id(o): i for i, o in enumerate(overlays)}
+                shown = [(index_of[id(o)], o["start_ms"], o["duration_ms"]) for o in shown_at(overlays, media_id, position)]
+            return {"revision": active["revision"],
+                    "shown": [{"index": i, "opacity": round(fade_of(overlays[i], position - start, duration), 3)}
+                              for i, start, duration in shown]}
 
     def renderer_state(self, ack: dict | None = None) -> dict:
         """What the renderer draws now (it polls). `ack`: the revision and clock seq it drew last."""

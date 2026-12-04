@@ -397,6 +397,38 @@ class ServiceTests(unittest.TestCase):
         clock = self.service.renderer_state()["clock"]
         self.assertEqual((clock["media_id"], clock["position_ms"], clock["playing"]), ("m" * 32, 1000, True))
 
+    def test_still_view_for_the_phone_follows_the_clock_bottom_first_with_fades(self):
+        snap = self.snap()
+        snap["overlays"] = [overlay(0, start_ms=0, duration_ms=10_000, z=1), overlay(1, start_ms=5_000, duration_ms=10_000, z=0)]
+        self.snapshots[5] = snap
+        self.step(position=100, renderer=False)
+        self.assertEqual((self.service.still_stage()["revision"], self.service.still_stage()["pending"]), ("r1", True))
+        self.assertEqual(self.service.still_view()["shown"], [], "nothing before READY")
+        self.service.renderer_ready({"revision": "r1", "ok": True})
+        self.step(seconds=0, position=150, renderer=False)
+        self.assertEqual(self.service.still_view(), {"revision": "r1", "shown": [{"index": 0, "opacity": 0.875}]},
+                         "fading in: 150 ms of a 300 ms fade")
+        self.now += 0.5  # no report: the position runs on while playing
+        self.assertEqual(self.service.still_view()["shown"], [{"index": 0, "opacity": 1.0}])
+        self.step(seconds=0, position=6_000, renderer=False)
+        self.assertEqual([s["index"] for s in self.service.still_view()["shown"]], [1, 0], "bottom (z 0) first")
+        self.step(seconds=0, position=9_850, state="OBS_MEDIA_STATE_PAUSED", renderer=False)
+        self.now += 1.0  # paused: the position holds
+        self.assertEqual(self.service.still_view()["shown"][1], {"index": 0, "opacity": 0.875}, "fading out")
+        self.service.clear("playback_ended")
+        self.assertEqual(self.service.still_view()["shown"], [])
+
+    def test_fade_of_follows_the_web_animation(self):
+        from sarae_agent.overlay.service import fade_of
+        o = overlay(0)
+        self.assertEqual(fade_of(o, 0, 1000), 0.0)
+        self.assertEqual(fade_of(o, 500, 1000), 1.0)
+        self.assertAlmostEqual(fade_of(o, 850, 1000), 0.875)
+        o["animation_in"] = {"name": "none", "duration_ms": 300}
+        self.assertEqual(fade_of(o, 0, 1000), 1.0)
+        o["animation_out"] = {"name": "slide_up", "duration_ms": 300}
+        self.assertAlmostEqual(fade_of(o, 850, 1000), 0.875, msg="a slide fades too (it cannot move)")
+
     def test_a_new_version_replaces_the_old_only_when_ready_else_rolls_back(self):
         self.snapshots[5] = self.snap()
         self.step()
