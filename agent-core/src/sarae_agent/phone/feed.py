@@ -14,15 +14,21 @@ What Studio owns on a phone (ids prefixed ``sarae.``; the user's own scenes, sou
   the whole canvas (fit ``cover``: the 9:16 frame is filled, extra edges cut, like the virtual camera);
 * the voice ``audio_file`` ``sarae.voice`` with item ``sarae.item.voice`` (phone/voice.py).
 
-A new file goes to the idle slot, under the picture on air and already heard (the old one is muted at that moment),
-so its first words are never cut; the old picture stays on top until the new slot reports ``active`` (its first
-frame is on screen), then it is hidden: no black gap. Pause/play/seek/stop of the clock become ``source.control`` on
+Only the video on air decodes. The slot that goes off air is taken out of the scene and removed (``item.remove`` +
+``source.remove``), which stops its decoder. The next video is prepared only shortly before the switch: about
+PRELOAD_LEAD_MS before the end of the video on air, the file the playback engine will play next (``set_upcoming``)
+goes into the idle slot as a source without an item and is preloaded (``source.preload``); once it shows its first
+frame it is paused there, silent and unseen. The switch then puts its item on top and plays it, and removes the old
+slot, in one patch: no black gap and no decoder start on the critical path. Without a prepared slot (the operator
+chose another video) the new file goes to the idle slot under the picture on air and already heard (the old one is
+muted at that moment), and the old picture stays on top until the new slot reports ``active``. Pause/play/seek/stop of the clock become ``source.control`` on
 the slot on air; a seek is a cursor jump against the elapsed wall time. The level (voice ducking, mute) becomes
 ``audio.set gain``. A file not on the phone yet is synced first (``assets.sync``) while the old picture stays.
 
 Android facts this relies on (F:/Coder/android-live-studio):
-* a ``video_file`` source decodes while it is in the program scene, visible or not; it is heard only while its item
-  is visible (engine DecoderBudget.kt:459-471, PlanBuilder.kt:403-411);
+* a ``video_file`` source decodes while it is in the program scene (visible or not) or preloaded, and nothing else
+  does; a preload ends when the source goes on program or is removed; it is heard only while its item is visible
+  (engine DecoderBudget.kt:38-57, StudioRuntime.kt:66-80, 129-139, 221-235, PlanBuilder.kt:403-411);
 * changing a source's playlist restarts its worker from 0 and keeps its paused flag; the same playlist again changes
   nothing (SourceNodes.kt:118-130), hence an explicit ``restart`` when a slot gets the file it already had;
 * ``active`` is reported when the first frame is rendered, ``ended`` when the last clip ends without loop, and the
@@ -64,6 +70,8 @@ RETRY_MIN, RETRY_MAX = 1.0, 10.0
 SYNC_RETRY = 10.0          # a file that did not sync is tried again this long after
 VIDEO_SYNC_TIMEOUT = 1800.0
 SYNC_IDLE_EXIT = 30.0
+PRELOAD_LEAD_MS = 3000     # the next video starts decoding this long before the one on air ends
+UPCOMING_EVERY = 0.5       # the engine is asked for the next video at most this often
 
 
 def _gain(target) -> float:
@@ -89,6 +97,7 @@ class _Hub:
         self._subscribers: list[Any] = []
         self._locked: dict[str, bool] = {}
         self.syncer = AssetSyncer(link)
+        self.upcoming: Callable[[], str | None] | None = None  # the file the playback engine plays next
         self.subscribe(self.syncer)
         link.on_device_connected(self._connected)
         link.on_event(self._event)
@@ -162,6 +171,15 @@ def hub(config) -> _Hub:
         if _hub is None or _hub.link is not link:
             _hub = _Hub(link)
         return _hub
+
+
+def set_upcoming(config, fn: Callable[[], str | None] | None) -> None:
+    """The playback engine tells the feed which file it will play after the one on air (``None`` clears it), so
+    only that file is prepared on the phones, shortly before the switch. Never raises."""
+    try:
+        hub(config).upcoming = fn
+    except Exception:  # noqa: BLE001 - without it a switch starts the next decoder cold
+        log.exception("Phone: next video hint unavailable")
 
 
 def presync(config, paths: list[Path]) -> None:
@@ -389,8 +407,14 @@ class _Slot:
         self.key = key
         self.source = SLOT_SOURCES[key]
         self.item = SLOT_ITEMS[key]
-        self.exists = False     # source and item are on the phone
+        self.exists = False     # the source is on the phone
+        self.in_scene = False   # its item is in the scene (then it decodes)
         self.asset: str | None = None
+        self.preload: str | None = None  # asset prepared off air (source.preload), not yet on air
+        self.preload_since = 0.0
+        self.preload_rev = 0
+        self.preload_polled = 0.0
+        self.ready = False      # prepared: first frame decoded, paused there
         self.visible = False
         self.paused = False     # paused by us (stand-by)
         self.muted = False
@@ -413,6 +437,8 @@ class _Device:
         self.polled_at = 0.0
         self.failed_retry_at = 0.0
         self.pause_when_active = False
+        self.upcoming: tuple[float, str | None] | None = None  # (asked at, path) of the engine's next file
+        self.preload_failed: str | None = None  # asset whose preload the phone refused (decoder budget)
         self.hold_at: float | None = None
         self.need_setup = True
         self.claim_program = True
@@ -500,8 +526,24 @@ class _Device:
         self.need_setup = True  # what the phone has may differ from what was assumed
 
     # --- setup -------------------------------------------------------------------------------
+    def _release_ops(self, slot: _Slot) -> list[dict]:
+        """Take a slot off the phone: its item out of the scene and its source removed, so it no longer decodes."""
+        ops = []
+        if slot.in_scene:
+            ops.append({"op": "item.remove", "scene_id": SCENE, "item_id": slot.item})
+        if slot.exists:
+            ops.append({"op": "source.remove", "source_id": slot.source})
+        return ops
+
+    @staticmethod
+    def _released(slot: _Slot) -> None:
+        slot.exists = slot.in_scene = slot.visible = slot.paused = slot.muted = slot.ready = False
+        slot.asset = slot.preload = slot.gain = None
+        slot.state = "idle"
+
     def _setup(self) -> None:
-        """Read what the phone has and add what is missing (idempotent upserts only; never document.put)."""
+        """Read what the phone has, keep the slot on air and remove the other one (it would hold a decoder). Never
+        document.put; the user's own scenes, sources and items are left alone."""
         doc = (self.link.request(self.id, "document.get") or {}).get("document") or {}
         try:
             snapshot = (self.link.request(self.id, "status.get") or {}).get("snapshot") or {}
@@ -520,47 +562,43 @@ class _Device:
         items = {i.get("id"): i for i in (scene or {}).get("items") or [] if isinstance(i, dict)}
         order = [i.get("id") for i in (scene or {}).get("items") or [] if isinstance(i, dict)]
         states = {s.get("id"): s.get("state") for s in snapshot.get("sources") or [] if isinstance(s, dict)}
-        missing: list[dict] = []
         for slot in self.slots.values():
             source = sources.get(slot.source)
             playlist = (source or {}).get("playlist") or []
-            if source is None or source.get("kind") != "video_file" or not playlist:
-                slot.exists, slot.asset, slot.visible, slot.gain = False, None, False, None
-                continue
-            audio = source.get("audio") or {}
-            slot.exists, slot.asset = True, _asset_of(playlist[0])
-            slot.gain = float(audio.get("gain", 1.0))
+            slot.preload, slot.ready = None, False
+            slot.exists = source is not None
+            slot.in_scene = slot.item in items
+            slot.asset = _asset_of(playlist[0]) if playlist and source.get("kind") == "video_file" else None
+            slot.visible = slot.in_scene and bool(items[slot.item].get("visible", True))
+            audio = (source or {}).get("audio") or {}
+            slot.gain = float(audio.get("gain", 1.0)) if source is not None else None
             slot.muted = bool(audio.get("muted", False))
             slot.audio_extra = {"offset_ms": int(audio.get("offset_ms", 0) or 0),
                                 "monitor": bool(audio.get("monitor", False))}
             if slot.source in states:
                 with self.state_lock:
                     slot.state, slot.state_at = str(states[slot.source]), self.feed._clock()
-            item = items.get(slot.item)
-            if item is None:
-                missing.append({"op": "item.upsert", "scene_id": SCENE, "item": self._item(slot, False), "index": 0})
-                slot.visible = False
-            else:
-                slot.visible = bool(item.get("visible", True))
-        if VOICE_SOURCE in sources and VOICE_ITEM not in items:
-            missing.append({"op": "item.upsert", "scene_id": SCENE, "item": self._voice_item()})
+        # The slot on air: the visible one on top that plays a file. Every other slot is removed.
+        on_air = [s for s in self.slots.values() if s.exists and s.visible and s.asset]
+        on_air.sort(key=lambda s: order.index(s.item) if s.item in order else -1)
+        keep = on_air[-1] if on_air else None
+        ops: list[dict] = []
         if scene is None:
-            ops = [{"op": "scene.upsert", "scene": {"id": SCENE, "name": SCENE_NAME,
-                                                     "items": [op["item"] for op in missing]}}]
-        else:
-            ops = missing
-        visible = [s for s in self.slots.values() if s.exists and s.visible]
-        if len(visible) > 1:  # keep the picture on top
-            visible.sort(key=lambda s: order.index(s.item) if s.item in order else -1)
-            for slot in visible[:-1]:
-                ops.append({"op": "item.set", "scene_id": SCENE, "item_id": slot.item, "visible": False})
-                slot.visible = False
-            visible = visible[-1:]
+            ops.append({"op": "scene.upsert", "scene": {"id": SCENE, "name": SCENE_NAME,
+                                                         "items": [self._voice_item()] if VOICE_SOURCE in sources
+                                                         else []}})
+        elif VOICE_SOURCE in sources and VOICE_ITEM not in items:
+            ops.append({"op": "item.upsert", "scene_id": SCENE, "item": self._voice_item()})
+        for slot in self.slots.values():
+            if slot is not keep and (slot.exists or slot.in_scene):
+                ops += self._release_ops(slot)
+                self._released(slot)
         if ops:
             self._patch(ops)
-        self.current = visible[0].key if visible else None
-        if self.incoming is not None and not self.slots[self.incoming].exists:
-            self.incoming = None
+        self.current = keep.key if keep else None
+        self.incoming = None
+        self.upcoming = None
+        self.preload_failed = None
         program = (doc.get("program") or {}).get("scene_id")
         if self.claim_program and program != SCENE:
             self.link.request(self.id, "program.set_scene",
@@ -575,6 +613,7 @@ class _Device:
     # --- following the clock -------------------------------------------------------------------
     def _follow(self, target, now: float) -> None:
         if target is None or not getattr(target, "path", None):
+            self._blackout()  # no video in Studio: black, as on the virtual camera, and nothing decoding
             return
         path, state = str(target.path), target.state
         if state == STOPPED:
@@ -602,6 +641,8 @@ class _Device:
         else:
             self.waiting_for = path  # the old picture stays while the file reaches the phone
         self._apply_gain(target)
+        if self.incoming is None:
+            self._prepare_next(target)
         self.last = (path, state, target.cursor_ms, now)
 
     def _jumped(self, target, now: float) -> bool:
@@ -624,10 +665,12 @@ class _Device:
         slot.paused = False
 
     def _control_current(self, slot: _Slot, target, now: float) -> None:
-        if not slot.visible:  # after a stop, or set up hidden
-            self._patch([{"op": "item.set", "scene_id": SCENE, "item_id": slot.item, "visible": True}]
-                        + ([{"op": "audio.set", "source_id": slot.source, "muted": False}] if slot.muted else []))
-            slot.visible, slot.muted = True, False
+        if not slot.visible:  # set up hidden by an older version, or hidden by the phone's user
+            ops = [{"op": "item.upsert", "scene_id": SCENE, "item": self._item(slot, True)}] if not slot.in_scene \
+                else [{"op": "item.set", "scene_id": SCENE, "item_id": slot.item, "visible": True}]
+            self._patch(ops + ([{"op": "audio.set", "source_id": slot.source, "muted": False}] if slot.muted else []))
+            slot.visible = slot.in_scene = True
+            slot.muted = False
             self.blacked = False
         state, cursor = target.state, int(target.cursor_ms)
         last = self.last if self.last is not None and self.last[0] == str(target.path) else None
@@ -656,41 +699,149 @@ class _Device:
                 slot.paused = True
         # ENDED: the phone ends by itself and keeps the last frame.
 
+    # --- the next video, prepared shortly before the switch ------------------------------------
+    def _upcoming_path(self, target) -> str | None:
+        clock = self.feed._clock()
+        if self.upcoming is not None and clock - self.upcoming[0] < UPCOMING_EVERY:
+            return self.upcoming[1]
+        path = self.feed._upcoming()
+        self.upcoming = (clock, path)
+        return path
+
+    def _prepare_next(self, target) -> None:
+        """About PRELOAD_LEAD_MS before the video on air ends, the engine's next file starts decoding in the idle slot
+        (no item: unseen and silent) and is paused at its first frame. Nothing else decodes off air."""
+        idle = next((s for k, s in self.slots.items() if k != self.current), None)
+        current = self.slots[self.current] if self.current else None
+        if idle is None or current is None or not current.exists:
+            return
+        if idle.preload is not None:
+            self._hold_prepared(idle)
+        duration = getattr(target, "duration_ms", None)
+        if (target.state != PLAYING or not isinstance(duration, (int, float)) or duration <= 0
+                or self.feed._looping() or duration - int(target.cursor_ms) > PRELOAD_LEAD_MS):
+            return
+        path = self._upcoming_path(target)
+        syncer = self.feed._hub.syncer
+        asset = syncer.asset_id(path) if path else None
+        if path and (asset is None or not syncer.has(self.id, asset)):
+            syncer.request(self.id, path)  # in the background; prepared on a later pass once it is there
+            asset = syncer.asset_id(path)
+            if asset is None or not syncer.has(self.id, asset):
+                return
+        if asset is None or asset == current.asset or asset == self.preload_failed or idle.preload == asset:
+            return
+        source = {"kind": "video_file", "id": idle.source, "name": f"Sarae video {idle.key.upper()}",
+                  "playlist": [f"asset://{asset}"], "loop": False, "keep_active": False,
+                  "audio": {"gain": _gain(target), "muted": False, **idle.audio_extra}}
+        ops = ([{"op": "item.remove", "scene_id": SCENE, "item_id": idle.item}] if idle.in_scene else [])
+        if idle.exists:  # another file was prepared: start this one from scratch (no paused flag carried over)
+            ops.append({"op": "source.remove", "source_id": idle.source})
+            self._patch(ops)
+            self._released(idle)
+            ops = []
+        since = self.feed._clock()
+        with self.state_lock:
+            idle.state, idle.state_at, idle.error = "preparing", since, None
+        revision = self._patch(ops + [{"op": "source.upsert", "source": source}])
+        idle.exists, idle.in_scene, idle.visible, idle.asset, idle.gain = True, False, False, asset, _gain(target)
+        idle.paused = idle.ready = False
+        idle.preload, idle.preload_since, idle.preload_rev, idle.preload_polled = asset, since, revision, 0.0
+        try:
+            self.link.request(self.id, "source.preload", {"source_id": idle.source})
+        except PhoneError as exc:
+            if exc.code in ("offline", "control_locked"):
+                raise
+            log.warning("Phone %s: cannot prepare %s off air (%s); it will start when it is due", self.id,
+                        _name(path), exc.code)
+            self.preload_failed = asset
+            self._patch(self._release_ops(idle))
+            self._released(idle)
+            return
+        log.info("Phone %s: preparing %s in slot %s, %d ms before the switch", self.id, _name(path), idle.key,
+                 int(duration - int(target.cursor_ms)))
+
+    def _hold_prepared(self, slot: _Slot) -> None:
+        """A prepared slot that shows its first frame is paused there (it keeps the frame, decodes no further)."""
+        if slot.ready:
+            return
+        clock = self.feed._clock()
+        with self.state_lock:
+            state, state_at = slot.state, slot.state_at
+        if state != "active" and clock - slot.preload_since >= POLL_AFTER and clock - slot.preload_polled >= POLL_EVERY:
+            slot.preload_polled = clock
+            self._poll(slot, slot.preload_rev)
+            with self.state_lock:
+                state, state_at = slot.state, slot.state_at
+        if state == "active" and state_at >= slot.preload_since:
+            self._control(slot, "pause")
+            slot.paused = slot.ready = True
+            log.info("Phone %s: slot %s ready after %d ms", self.id, slot.key,
+                     int((clock - slot.preload_since) * 1000))
+
+    # --- switching -----------------------------------------------------------------------------
     def _start_incoming(self, asset: str, target, now: float) -> None:
         current = self.slots[self.current] if self.current else None
         key = "b" if self.current == "a" else "a"
         slot = self.slots[key]
-        same = slot.exists and slot.asset == asset
-        under = current is not None and current.exists and current.visible
+        cursor = int(target.cursor_ms)
         gain = _gain(target)
-        source = {"kind": "video_file", "id": slot.source, "name": f"Sarae video {key.upper()}",
-                  "playlist": [f"asset://{asset}"], "loop": bool(self.feed._looping()), "keep_active": False,
-                  "audio": {"gain": gain, "muted": False, **slot.audio_extra}}
+        name = _name(self.feed._hub.syncer.path_of(asset)) or asset
+        if slot.preload == asset and slot.ready:
+            # Prepared: its first frame is ready. On top, playing, and the old slot removed, in one go.
+            ops = [{"op": "item.upsert", "scene_id": SCENE, "item": self._item(slot, True)},
+                   {"op": "audio.set", "source_id": slot.source, "gain": round(gain, 4), "muted": False}]
+            old = current if current is not None and current is not slot else None
+            if old is not None:
+                ops += self._release_ops(old)
+            self._patch(ops)
+            if target.state == PLAYING:
+                self._control(slot, "play" if cursor < RESTART_MS else "seek", None if cursor < RESTART_MS else cursor)
+                slot.paused = False
+            slot.in_scene = slot.visible = True
+            slot.muted, slot.gain, slot.preload = False, gain, None
+            if old is not None:
+                self._released(old)
+            self.current, self.incoming = key, None
+            self.blacked = False
+            self.hold_at = None
+            log.info("Phone %s: %s on air from slot %s (prepared)", self.id, name, key)
+            return
+        prepared = slot.preload == asset and slot.exists
+        same = slot.exists and slot.asset == asset and not prepared
+        under = current is not None and current.exists and current.visible
+        ops: list[dict] = []
+        if not prepared:
+            source = {"kind": "video_file", "id": slot.source, "name": f"Sarae video {key.upper()}",
+                      "playlist": [f"asset://{asset}"], "loop": bool(self.feed._looping()), "keep_active": False,
+                      "audio": {"gain": gain, "muted": False, **slot.audio_extra}}
+            ops.append({"op": "source.upsert", "source": source})
         # Under the picture on air (drawn first), heard from its first word; on top once it shows its first frame.
-        ops = [{"op": "source.upsert", "source": source},
-               {"op": "item.upsert", "scene_id": SCENE, "item": self._item(slot, under), "index": 0}]
+        ops.append({"op": "item.upsert", "scene_id": SCENE, "item": self._item(slot, under), "index": 0})
+        if prepared:
+            ops.append({"op": "audio.set", "source_id": slot.source, "gain": round(gain, 4), "muted": False})
         if under and not current.muted:
             ops.append({"op": "audio.set", "source_id": current.source, "muted": True})
         since = self.feed._clock()
-        with self.state_lock:  # an "active" from now on is the new file's (set before: it can beat the answer)
-            slot.state, slot.state_at, slot.error = "preparing", since, None
+        if not prepared:
+            with self.state_lock:  # an "active" from now on is the new file's (set before: it can beat the answer)
+                slot.state, slot.state_at, slot.error = "preparing", since, None
         revision = self._patch(ops)
-        slot.exists, slot.asset, slot.visible, slot.muted, slot.gain = True, asset, under, False, gain
+        slot.exists, slot.in_scene, slot.asset, slot.visible, slot.muted, slot.gain = True, True, asset, under, False, gain
+        slot.preload, slot.ready = None, False
         if under:
             current.muted = True
-        cursor = int(target.cursor_ms)
         if same:
             self._seek(slot, cursor)  # the same playlist again does not restart by itself
         elif cursor >= RESTART_MS:
             self._control(slot, "seek", cursor)  # the file reached the phone late: join the clock
         elif slot.paused:
-            self._control(slot, "play")  # a new playlist keeps the stand-by pause
+            self._control(slot, "play")  # a new playlist keeps the pause flag
         slot.paused = False
         self.incoming, self.incoming_since, self.incoming_rev = key, since, revision
         self.polled_at = self.failed_retry_at = 0.0
         self.pause_when_active = target.state == PAUSED
-        log.info("Phone %s: %s into slot %s%s", self.id, _name(self.feed._hub.syncer.path_of(asset)) or asset, key,
-                 " under the picture on air" if under else "")
+        log.info("Phone %s: %s into slot %s%s", self.id, name, key, " under the picture on air" if under else "")
 
     def _await_incoming(self, target, now: float) -> None:
         slot = self.slots[self.incoming]
@@ -706,7 +857,7 @@ class _Device:
             state = slot.state
         if state not in ("active", "failed") and waited >= POLL_AFTER and clock - self.polled_at >= POLL_EVERY:
             self.polled_at = clock
-            self._poll(slot)
+            self._poll(slot, self.incoming_rev)
         with self.state_lock:
             state, state_at, error = slot.state, slot.state_at, slot.error
         if state == "active" and state_at >= self.incoming_since:
@@ -723,7 +874,7 @@ class _Device:
                         self.id, slot.key, waited)
             self._swap(waited)
 
-    def _poll(self, slot: _Slot) -> None:
+    def _poll(self, slot: _Slot, revision: int) -> None:
         """Two quick state changes can reach the server as none (the phone reports changes of a coalesced status)."""
         try:
             snapshot = (self.link.request(self.id, "status.get") or {}).get("snapshot") or {}
@@ -731,7 +882,7 @@ class _Device:
             if exc.code in ("offline", "control_locked"):
                 raise
             return
-        if int(snapshot.get("revision") or 0) < self.incoming_rev:
+        if int(snapshot.get("revision") or 0) < revision:
             return
         for source in snapshot.get("sources") or []:
             if isinstance(source, dict) and source.get("id") == slot.source and source.get("state"):
@@ -742,13 +893,14 @@ class _Device:
                         slot.state_at = self.feed._clock()
 
     def _swap(self, waited: float) -> None:
+        """The new slot shows its first frame: it goes on top and the old slot is removed (its decoder stops)."""
         new = self.slots[self.incoming]
         old = self.slots[self.current] if self.current and self.current != self.incoming else None
         ops = []
         if not new.visible:
             ops.append({"op": "item.set", "scene_id": SCENE, "item_id": new.item, "visible": True})
-        if old is not None and old.visible:
-            ops.append({"op": "item.set", "scene_id": SCENE, "item_id": old.item, "visible": False})
+        if old is not None:
+            ops += self._release_ops(old)
         if ops:
             self._patch(ops)
         new.visible = True
@@ -756,12 +908,7 @@ class _Device:
         self.blacked = False
         self.hold_at = None
         if old is not None:
-            old.visible = False
-            with self.state_lock:
-                old_state = old.state
-            if not old.paused and old_state not in ("ended", "failed", "idle"):
-                self._control(old, "pause")  # stand-by: no decoding behind the picture
-                old.paused = True
+            self._released(old)
         if self.pause_when_active:
             self._control(new, "pause")
             new.paused = True
@@ -769,40 +916,34 @@ class _Device:
         log.info("Phone %s: slot %s on air after %d ms", self.id, new.key, int(waited * 1000))
 
     def _cancel_incoming(self) -> None:
+        """The clock moved to another file before the new slot showed: drop it, the old one is heard again."""
         slot = self.slots[self.incoming]
         current = self.slots[self.current] if self.current and self.current != self.incoming else None
-        ops = []
-        if slot.visible:
-            ops.append({"op": "item.set", "scene_id": SCENE, "item_id": slot.item, "visible": False})
+        ops = self._release_ops(slot)
         if current is not None and current.muted:
             ops.append({"op": "audio.set", "source_id": current.source, "muted": False})
         if ops:
             self._patch(ops)
-        slot.visible = False
+        self._released(slot)
         if current is not None:
             current.muted = False
-        self._control(slot, "pause")
-        slot.paused = True
         self.incoming = None
         self.pause_when_active = False
 
     def _blackout(self) -> None:
-        """The LIVE stopped: nothing of Studio's on the picture (the virtual camera shows black too)."""
+        """The LIVE stopped: nothing of Studio's on the picture (the virtual camera shows black too) and nothing
+        decoding: both slots are removed."""
         if self.blacked:
             return
-        if self.incoming is not None:
-            self._cancel_incoming()
-        ops = [{"op": "item.set", "scene_id": SCENE, "item_id": s.item, "visible": False}
-               for s in self.slots.values() if s.exists and s.visible]
+        ops: list[dict] = []
+        for slot in self.slots.values():
+            ops += self._release_ops(slot)
         if ops:
             self._patch(ops)
         for slot in self.slots.values():
-            slot.visible = False
-            with self.state_lock:
-                state = slot.state
-            if slot.exists and not slot.paused and state not in ("ended", "failed", "idle"):
-                self._control(slot, "pause")
-                slot.paused = True
+            self._released(slot)
+        self.current = self.incoming = None
+        self.pause_when_active = False
         self.blacked = True
 
     def _apply_gain(self, target) -> None:
@@ -837,7 +978,10 @@ class _Device:
                 "incoming_file": _name(syncer.path_of(incoming.asset)) if incoming else None,
                 "waiting_for_file": _name(self.waiting_for), "last_error": self.error,
                 "last_applied_ms": self.applied_ms,
-                "slots": {s.key: s.state for s in self.slots.values() if s.exists}, **syncer.status(self.id)}
+                "slots": {s.key: s.state for s in self.slots.values() if s.exists},
+                "prepared_file": next((_name(syncer.path_of(s.preload)) for s in self.slots.values() if s.preload),
+                                      None),
+                **syncer.status(self.id)}
 
 
 # --- the feed --------------------------------------------------------------------------------------
@@ -913,6 +1057,17 @@ class PhoneFeed:
             return self._target_fn()
         except Exception:  # noqa: BLE001 - VirtualObs never breaks the feed
             log.exception("Phone feed could not read the video clock")
+            return None
+
+    def _upcoming(self) -> str | None:
+        fn = self._hub.upcoming if self._hub is not None else None
+        if fn is None:
+            return None
+        try:
+            path = fn()
+            return str(path) if path else None
+        except Exception:  # noqa: BLE001 - without it the next video starts cold
+            log.exception("Phone feed could not ask for the next video")
             return None
 
     def _looping(self) -> bool:
@@ -998,6 +1153,8 @@ class PhoneFeed:
                 if incoming is not None and incoming.source == source.get("id") and revision < device.incoming_rev:
                     continue  # taken before the new file was set
                 for slot in device.slots.values():
+                    if slot.preload is not None and slot.source == source.get("id") and revision < slot.preload_rev:
+                        continue  # taken before this file was prepared
                     if slot.source == source.get("id") and source.get("state") and source["state"] != slot.state:
                         with device.state_lock:
                             slot.state, slot.state_at = str(source["state"]), self._clock()

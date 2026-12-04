@@ -41,6 +41,8 @@ class FakePhone:
         self.controls: list[tuple] = []     # (device, source, action, position)
         self.ensured: list[tuple] = []      # (device, asset ids)
         self.refuse_assets: set[str] = set()
+        self.preloads: dict[str, set[str]] = {d: set() for d in devices}
+        self.refuse_preload = False
         self._connected = []
         self._events = []
 
@@ -80,7 +82,21 @@ class FakePhone:
             self._apply(doc, op)
         doc["revision"] += 1
         self.docs[device_id] = doc
+        ids = {s["id"] for s in doc["sources"]}
+        on_program = self._program_sources(device_id)
+        self.preloads[device_id] = {p for p in self.preloads.get(device_id, set()) if p in ids and p not in on_program}
         return {"revision": doc["revision"]}
+
+    def _program_sources(self, device_id):
+        doc = self.docs[device_id]
+        scene = next((s for s in doc["scenes"] if s["id"] == doc["program"]["scene_id"]), None)
+        return {i["source_id"] for i in (scene or {}).get("items", [])}
+
+    def decoding(self, device_id=DEV) -> set[str]:
+        """Video sources the phone decodes now (engine DecoderBudget): in the program scene, or preloaded."""
+        doc = self.docs[device_id]
+        videos = {s["id"] for s in doc["sources"] if s["kind"] == "video_file"}
+        return (self._program_sources(device_id) | self.preloads.get(device_id, set())) & videos
 
     @staticmethod
     def _apply(doc, op):
@@ -105,6 +121,16 @@ class FakePhone:
                 rest.insert(op["index"] if op.get("index") is not None else len(rest), op["item"])
                 items[:] = rest
             assert any(s["id"] == op["item"]["source_id"] for s in doc["sources"]), "item of an unknown source"
+        elif kind == "item.remove":
+            items = scene(op["scene_id"]).get("items", [])
+            if not any(i["id"] == op["item_id"] for i in items):
+                raise PhoneError("not_found", op["item_id"])
+            items[:] = [i for i in items if i["id"] != op["item_id"]]
+        elif kind == "source.remove":
+            if not any(s["id"] == op["source_id"] for s in doc["sources"]):
+                raise PhoneError("not_found", op["source_id"])
+            assert not any(i["source_id"] == op["source_id"] for sc in doc["scenes"] for i in sc.get("items", [])),                 "a source still used by an item"
+            doc["sources"] = [s for s in doc["sources"] if s["id"] != op["source_id"]]
         elif kind == "item.set":
             item = next((i for i in scene(op["scene_id"])["items"] if i["id"] == op["item_id"]), None)
             if item is None:
@@ -140,6 +166,13 @@ class FakePhone:
             self.docs[device_id]["revision"] += 1
         elif type == "source.control":
             self.controls.append((device_id, data["source_id"], data["action"], data.get("position_ms")))
+        elif type == "source.preload":
+            if self.refuse_preload:
+                raise PhoneError("capacity_exceeded", "preloading needs 4 video decoders, this device has 3")
+            if not any(s["id"] == data["source_id"] for s in self.docs[device_id]["sources"]):
+                raise PhoneError("not_found", data["source_id"])
+            if data["source_id"] not in self._program_sources(device_id):
+                self.preloads.setdefault(device_id, set()).add(data["source_id"])
         else:
             raise AssertionError(f"unexpected request {type}")
         return {}
@@ -193,6 +226,7 @@ class Target:  # what VirtualObs.now_playing() returns (obs/camera.py Target)
     state: str
     cursor_ms: int
     gain: float = 1.0
+    duration_ms: int | None = None
 
 
 class Clock:
@@ -229,8 +263,8 @@ def rig(phone, files):
     feed._hub.syncer.inline = True
     feed._hub.syncer.clock = clock
 
-    def play(name, state=PLAYING, cursor=0, gain=1.0):
-        box["target"] = Target(files[name] if name else None, state, cursor, gain)
+    def play(name, state=PLAYING, cursor=0, gain=1.0, duration=None):
+        box["target"] = Target(files[name] if name else None, state, cursor, gain, duration)
 
     yield feed, phone, clock, play
     feed.close()
@@ -300,7 +334,8 @@ def test_next_video_plays_under_the_picture_and_swaps_only_once_active(rig):
     phone.report(B, "active")
     feed.tick()
     assert phone.visible() == [ITEM_B]
-    assert (DEV, A, "pause", None) in phone.controls, "the hidden slot stops decoding"
+    assert phone.source(A) is None and ITEM_A not in phone.order(), "the old slot is removed"
+    assert phone.decoding() == {B}, "only the video on air decodes"
 
 
 def test_ended_old_slot_is_not_paused_again(rig):
@@ -335,14 +370,18 @@ def test_swap_without_an_event_reads_status_then_times_out(rig):
     assert phone.visible() == [ITEM_A], "never stuck on the old picture (studio not started on the phone)"
 
 
-def test_same_file_again_in_a_slot_restarts_it(rig):
+def test_a_video_played_again_after_a_switch_starts_fresh(rig):
     feed, phone, clock, play = rig
     on_air(rig, "ao-thun")
     on_air(rig, "vay-hoa")
     phone.controls.clear()
     play("ao-thun")
     feed.tick()
-    assert (DEV, A, "restart", None) in phone.controls, "the same playlist would not restart by itself"
+    assert phone.source(A)["playlist"] == ["asset://sha-ao-thun"], "a new source: it starts from 0 by itself"
+    assert not phone.controls
+    phone.report(A, "active")
+    feed.tick()
+    assert phone.visible() == [ITEM_A] and phone.decoding() == {A}
 
 
 def test_back_to_the_video_on_air_cancels_the_switch(rig):
@@ -353,7 +392,7 @@ def test_back_to_the_video_on_air_cancels_the_switch(rig):
     play("ao-thun", cursor=31_000)
     feed.tick()
     assert phone.visible() == [ITEM_A] and phone.source(A)["audio"]["muted"] is False
-    assert (DEV, B, "pause", None) in phone.controls
+    assert phone.source(B) is None and phone.decoding() == {A}, "the dropped slot no longer decodes"
 
 
 # --- the clock --------------------------------------------------------------------------------------------------------
@@ -426,15 +465,25 @@ def test_stop_blacks_out_and_a_new_start_shows_again(rig):
     on_air(rig, "ao-thun")
     play("ao-thun", STOPPED, 0)
     feed.tick()
-    assert phone.visible() == []
-    assert (DEV, A, "pause", None) in phone.controls
+    assert phone.visible() == [] and phone.source(A) is None
+    assert phone.decoding() == set(), "stopped: nothing decodes"
     play("ao-thun", NONE, 0)  # between "new file" and "restart" inside the engine: nothing changes
     feed.tick()
     assert phone.visible() == []
     play("ao-thun", PLAYING, 0)
     feed.tick()
-    assert phone.visible() == [ITEM_A] and phone.controls[-1] == (DEV, A, "restart", None)
+    phone.report(feed._devices[DEV].slots[feed._devices[DEV].incoming].source, "active")
+    feed.tick()
+    assert len(phone.visible()) == 1 and phone.source(A) or phone.source(B)
 
+
+
+def test_no_video_in_studio_blacks_out_like_the_camera(rig):
+    feed, phone, clock, play = rig
+    on_air(rig, "ao-thun")
+    play(None, STOPPED, 0)
+    feed.tick()
+    assert phone.visible() == [] and phone.decoding() == set(), "no file in Studio: nothing on air, nothing decodes"
 
 def test_file_not_on_the_phone_yet_keeps_the_old_picture(rig):
     feed, phone, clock, play = rig
@@ -719,3 +768,106 @@ def test_video_session_on_the_phone_end_to_end(phone, home, tmp_path, monkeypatc
     feed.tick()
     assert phone.visible() == []
     feed.close()
+
+
+# --- only the video on air decodes; the next one is prepared shortly before the switch --------------------------------
+def prepared_rig(rig, files):
+    feed, phone, clock, play = rig
+    on_air(rig, "ao-thun")
+    feed._hub.upcoming = lambda: files["vay-hoa"]
+    return feed, phone, clock, play
+
+
+def test_next_video_is_prepared_only_shortly_before_the_end(rig, files):
+    feed, phone, clock, play = prepared_rig(rig, files)
+    play("ao-thun", PLAYING, 30_000, duration=60_000)
+    clock.now += 30
+    feed.tick()
+    assert phone.source(B) is None and phone.decoding() == {A}, "nothing else decodes mid-video"
+    clock.now += 27
+    play("ao-thun", PLAYING, 57_500, duration=60_000)
+    feed.tick()
+    assert phone.source(B)["playlist"] == ["asset://sha-vay-hoa"]
+    assert ITEM_B not in phone.order(), "prepared off air: unseen and silent"
+    assert phone.decoding() == {A, B}
+    assert ("source.preload", DEV, {"source_id": B}) in phone.log
+    phone.report(B, "active")
+    feed.tick()
+    assert phone.controls[-1] == (DEV, B, "pause", None), "held at its first frame"
+    assert feed.status()["devices"][0]["prepared_file"] == "vay-hoa.mp4"
+    phone.controls.clear()
+    before = len(phone.patches())
+    clock.now += 2.3
+    play("vay-hoa", PLAYING, 0, duration=40_000)
+    feed.tick()
+    assert len(phone.patches()) == before + 1, "on air and the old slot removed in one patch"
+    assert phone.visible() == [ITEM_B] and phone.order()[-1] == ITEM_B
+    assert phone.source(A) is None and phone.decoding() == {B}
+    assert phone.controls == [(DEV, B, "play", None)]
+    assert feed._devices[DEV].incoming is None, "no wait for a first frame: it is already there"
+
+
+def test_a_changed_next_video_replaces_the_prepared_one(rig, files):
+    feed, phone, clock, play = prepared_rig(rig, files)
+    play("ao-thun", PLAYING, 58_000, duration=60_000)
+    clock.now += 58
+    feed.tick()
+    phone.report(B, "active")
+    feed.tick()
+    feed._hub.upcoming = lambda: files["quan-jean"]  # the operator switched product
+    clock.now += 0.6
+    play("ao-thun", PLAYING, 58_600, duration=60_000)
+    feed.tick()
+    assert phone.source(B)["playlist"] == ["asset://sha-quan-jean"]
+    removed = [e for e in phone.patches() if any(op["op"] == "source.remove" and op["source_id"] == B for op in e[2])]
+    assert removed, "the old preparation is removed first, so no pause flag is carried over"
+    assert phone.decoding() == {A, B}
+
+
+def test_a_switch_before_the_prepared_frame_waits_for_it_without_restarting(rig, files):
+    feed, phone, clock, play = prepared_rig(rig, files)
+    play("ao-thun", PLAYING, 59_000, duration=60_000)
+    clock.now += 59
+    feed.tick()
+    phone.controls.clear()
+    play("vay-hoa", PLAYING, 0, duration=40_000)
+    clock.now += 0.1
+    feed.tick()
+    assert phone.order()[0] == ITEM_B and ITEM_A in phone.visible(), "under the picture on air until it shows"
+    assert not any(c[2] == "restart" for c in phone.controls)
+    phone.report(B, "active")
+    feed.tick()
+    assert phone.visible() == [ITEM_B] and phone.decoding() == {B}
+
+
+def test_a_refused_preparation_falls_back_to_a_cold_switch(rig, files):
+    feed, phone, clock, play = prepared_rig(rig, files)
+    phone.refuse_preload = True
+    play("ao-thun", PLAYING, 58_000, duration=60_000)
+    clock.now += 58
+    feed.tick()
+    assert phone.source(B) is None and phone.decoding() == {A}
+    clock.now += 0.6
+    play("ao-thun", PLAYING, 58_600, duration=60_000)
+    feed.tick()
+    assert sum(1 for e in phone.log if e[0] == "source.preload") == 1, "not asked again for that file"
+    phone.refuse_preload = False
+    play("vay-hoa", PLAYING, 0, duration=40_000)
+    feed.tick()
+    phone.report(B, "active")
+    feed.tick()
+    assert phone.visible() == [ITEM_B] and phone.decoding() == {B}
+
+
+def test_reconnect_removes_a_slot_that_is_not_on_air(rig, files):
+    feed, phone, clock, play = prepared_rig(rig, files)
+    play("ao-thun", PLAYING, 58_000, duration=60_000)
+    clock.now += 58
+    feed.tick()
+    assert phone.decoding() == {A, B}
+    feed._hub.upcoming = lambda: None  # e.g. the session's last video: nothing comes next
+    phone.connect()
+    clock.now += 0.6
+    feed.tick()
+    assert phone.source(B) is None, "a leftover slot would hold a decoder"
+    assert phone.decoding() == {A} and phone.visible() == [ITEM_A]

@@ -55,6 +55,7 @@ class Target:
     state: str
     cursor_ms: int
     gain: float = 1.0
+    duration_ms: int | None = None  # length of the file, when known (the phone prepares the next one before the end)
 
 
 def _ffmpeg() -> str:

@@ -267,6 +267,9 @@ class PlaybackEngine:
         self._monitor_stop = threading.Event()
         # A/B: generation whose near-end swap timer is pending (see _schedule_swap).
         self._swap_generation: int | None = None
+        # One source played elsewhere (the phone): still move to the next video just before the end, as A/B does,
+        # instead of when the once-a-second watchdog sees the end (that left the last frame up to 1 s on screen).
+        self.early_swap = False
         # True while no OBS is used (Studio's virtual camera plays the file): set by the Studio LIVE service.
         self.plays_elsewhere: Callable[[], bool] = lambda: False
 
@@ -471,6 +474,20 @@ class PlaybackEngine:
                     pass
         following = self._plan_next(index)
         return self.ids[following] if following is not None else None
+
+    def upcoming_media(self) -> str | None:
+        """The video that plays after the one on air (product switch and rotation included), or None. For the phone,
+        which prepares it shortly before the switch. Waits at most 0.2 s for the engine; None when busy."""
+        if not self.lock.acquire(timeout=0.2):
+            return None
+        try:
+            if not self.active or not self.ids or not 0 <= self.index < len(self.ids):
+                return None
+            return self._following_media(self.index, self.videos_in_product)
+        except Exception:  # noqa: BLE001 - a hint only
+            return None
+        finally:
+            self.lock.release()
 
     def _restage_following(self):
         if not (self.dual_mode and self.active and self.slots):
@@ -1336,7 +1353,7 @@ class PlaybackEngine:
                     if not self._rotate():
                         # Nothing to switch to: stay on this product for another period instead of retrying each tick.
                         self.product_started_at = time.monotonic()
-                elif self.dual_mode and media_status == "OBS_MEDIA_STATE_PLAYING":
+                elif (self.dual_mode or self.early_swap) and media_status == "OBS_MEDIA_STATE_PLAYING":
                     self._schedule_swap(cursor, getattr(report, "media_duration", None))
             except Exception as exc:
                 self.retry_count += 1

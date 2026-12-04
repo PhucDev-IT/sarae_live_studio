@@ -382,9 +382,23 @@ class StudioLive:
 
     def _phone_presync(self, ids: list[str]) -> None:
         """Phone output: the session's videos go to the phones in the background, the one on air and the next
-        first, so a switch never waits for a download. Never raises."""
-        if not phone_output(self.config.get()):
+        first, so a switch never waits for a download; the engine tells the phones which video comes next and moves
+        on just before the end. Never raises."""
+        phone = phone_output(self.config.get())
+        self.engine.early_swap = phone
+        if not phone:
             return
+        try:
+            from sarae_agent.phone.feed import set_upcoming
+
+            def upcoming():
+                media_id = self.engine.upcoming_media()
+                path = self._resolve(media_id) if media_id else None
+                return str(path.resolve()) if path is not None else None
+
+            set_upcoming(self.config, upcoming)
+        except Exception:  # noqa: BLE001
+            log.exception("Phone next-video hint failed")
         try:
             engine = self.engine
             with engine.lock:
@@ -439,8 +453,9 @@ class StudioLive:
                 except AgentError as exc:
                     error = exc  # the engine is stopped either way; OBS may still show the last frame
             if phone_output(self.config.get()):
-                from sarae_agent.phone.feed import presync
+                from sarae_agent.phone.feed import presync, set_upcoming
                 presync(self.config, [])  # what is still queued for the phones is no longer needed
+                set_upcoming(self.config, None)
             if session is not None:
                 session = self.service.set_live_status(session["id"], "ended", reason)
                 self.service.record_live_event(session["id"], "STOPPED", None, {"reason": reason})

@@ -133,7 +133,7 @@ class VirtualObs:
                 return None
             cursor = self._cursor(media)
             gain = 0.0 if media.muted else 10 ** (media.volume_db / 20)
-            return Target(media.settings.get("local_file"), media.state, cursor, gain)
+            return Target(media.settings.get("local_file"), media.state, cursor, gain, media.duration_ms)
 
     # --- inputs ---------------------------------------------------------------------------
     def _sync_inputs(self) -> None:

@@ -413,6 +413,44 @@ class SingleSourceTests(EngineTestBase):
         self.assertFalse(result["inputs"][-1]["in_scene"])
 
 
+class PhoneEarlySwapTests(EngineTestBase):
+    """Phone output: one source, played on the phone. The engine still moves on just before the end (no frozen last
+    frame until the once-a-second watchdog) and says which video comes next."""
+
+    def test_single_source_swaps_just_before_the_end_only_when_asked(self):
+        timers = []
+
+        class FakeTimer:
+            def __init__(self, delay, fn, args=()):
+                timers.append((delay, fn, args))
+                self.daemon = False
+
+            def start(self):
+                pass
+
+        self.engine.start_playlist(self.ids("pl1", "pl2"), loop=True)
+        source = "Sarae Video"
+        with mock.patch.object(playback_engine.threading, "Timer", FakeTimer):
+            self.obs.cursor[source] = 59000
+            self.engine.tick()
+            self.assertEqual(timers, [], "OBS / virtual camera: unchanged, the end is seen by the watchdog")
+            self.engine.early_swap = True
+            self.engine.tick()
+        self.assertEqual(len(timers), 1)
+        delay, fn, args = timers[0]
+        self.assertAlmostEqual(delay, 0.75)
+        self.obs.cursor[source] = 59760
+        fn(*args)
+        self.assertEqual(self.obs.settings[source]["local_file"], self.path("pl2"))
+
+    def test_upcoming_media_is_the_video_after_the_one_on_air(self):
+        self.assertIsNone(self.engine.upcoming_media(), "nothing plays: nothing comes next")
+        self.engine.start_playlist(self.ids("pl1", "pl2"), loop=True)
+        self.assertEqual(self.engine.upcoming_media(), self.files["pl2"])
+        self.end_current()
+        self.assertEqual(self.engine.upcoming_media(), self.files["pl1"], "the playlist loops")
+
+
 class DualModeTests(EngineTestBase):
     dual = True
 
