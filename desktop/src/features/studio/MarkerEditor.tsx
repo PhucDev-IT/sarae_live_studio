@@ -33,10 +33,12 @@ export function MarkerEditor({ media, products, onClose, onSaved }: { media: Med
   const [duration, setDuration] = useState((media.duration_seconds ?? 0) * 1000)
   const [saving, setSaving] = useState<'idle' | 'pending' | 'saving' | 'saved' | 'error'>('idle')
   const [error, setError] = useState('')
+  const [linkError, setLinkError] = useState('')
   const video = useRef<HTMLVideoElement>(null)
   const nextKey = useRef(1)
   const timer = useRef<number | undefined>(undefined)
   const latest = useRef<Draft[]>([])
+  const linked = useRef(media.product_id)
 
   useEffect(() => {
     let alive = true
@@ -97,6 +99,16 @@ export function MarkerEditor({ media, products, onClose, onSaved }: { media: Med
   // Coloured stretches: which product is pinned from each marker to the next.
   const segments = markers.map((marker, index) => ({ start: marker.at_ms, end: markers[index + 1]?.at_ms ?? length, product: marker.action === 'PIN_PRODUCT' ? marker.product_id : null }))
   const pinnedNow = segments.filter(s => s.start <= now).at(-1)?.product ?? null
+  // Each product pinned in this video, with how many markers pin it: swapping one moves all of its markers.
+  const used = [...markers.reduce((counts, m) => m.action === 'PIN_PRODUCT' && m.product_id ? counts.set(m.product_id, (counts.get(m.product_id) ?? 0) + 1) : counts, new Map<string, number>())]
+  // The video's own product (library card and filter) follows a swap of the product it names, so the two stay in step.
+  const swap = (from: string, to: string) => {
+    if (!to || to === from) return
+    change(markers.map(m => m.action === 'PIN_PRODUCT' && m.product_id === from ? { ...m, product_id: to } : m))
+    if (linked.current !== from) return
+    linked.current = to
+    studioClient.updateMedia(media.id, { product_id: to }).then(() => setLinkError(''), cause => { linked.current = from; setLinkError(`Đã đổi mốc ghim nhưng chưa đổi được sản phẩm gắn với video: ${errorMessage(cause)}`) })
+  }
   const status = { idle: '', pending: 'Chưa lưu…', saving: 'Đang lưu…', saved: 'Đã lưu', error: 'Chưa lưu được' }[saving]
 
   return <Modal title={`Mốc ghim · ${media.original_name}`} onClose={() => void close()} wide>
@@ -119,6 +131,14 @@ export function MarkerEditor({ media, products, onClose, onSaved }: { media: Med
         <b className="studio-marker-head" style={{ left: `${Math.min(100, now / length * 100)}%` }} />
       </div>
       <div className="studio-marker-scale"><span>00:00</span><span>{clock(length)}</span></div>
+      {used.length > 0 && <div className="studio-marker-swap">
+        <div className="studio-marker-swap-head"><strong>Sản phẩm đang ghim</strong><span className="studio-muted">Chọn sản phẩm khác để đổi cả các mốc của màu đó (sản phẩm gắn với video cũng đổi theo)</span></div>
+        {used.map(([id, count]) => <div key={id} className="studio-marker-swap-row">
+          <span className="studio-marker-dot" style={{ background: color.get(id) ?? '#a3978a' }} />
+          <ProductPicker products={pinnable} value={id} onChange={to => swap(id, to)} placeholder="Sản phẩm đã xóa · chọn để đổi" />
+          <small>{count} mốc</small>
+        </div>)}
+      </div>}
       <div className="studio-marker-list">
         <div className="studio-marker-list-head"><strong>{markers.length ? `${markers.length} mốc` : 'Chưa có mốc nào'}</strong><span className={`studio-save-state ${saving}`}>{saving === 'saved' && <Check size={13} />}{status}</span></div>
         {markers.map(marker => <MarkerRow key={marker.key} marker={marker} pinnable={pinnable} color={marker.product_id ? color.get(marker.product_id) : undefined}
@@ -126,6 +146,7 @@ export function MarkerEditor({ media, products, onClose, onSaved }: { media: Med
           onChange={patch => change(markers.map(m => m.key === marker.key ? { ...m, ...patch } : m))} />)}
       </div>
       {error && <ErrorNotice message={error} />}
+      {linkError && <ErrorNotice message={linkError} />}
       <div className="studio-form-actions"><button type="button" className="studio-button primary" onClick={() => void close()}>Xong</button></div>
     </div>
   </Modal>
@@ -142,7 +163,7 @@ function ProductLabel({ product }: { product: Product }) {
 }
 
 /** Product choice with image and shop: two products may share a name across shops. */
-function ProductPicker({ products, value, onChange }: { products: Product[]; value: string; onChange: (id: string) => void }) {
+function ProductPicker({ products, value, onChange, placeholder = 'Chọn sản phẩm' }: { products: Product[]; value: string; onChange: (id: string) => void; placeholder?: string }) {
   const [open, setOpen] = useState(false)
   const box = useRef<HTMLDivElement>(null)
   const selected = products.find(product => product.id === value)
@@ -157,7 +178,7 @@ function ProductPicker({ products, value, onChange }: { products: Product[]; val
   }, [open])
   return <div className="studio-picker" ref={box}>
     <button type="button" className="studio-picker-current" aria-haspopup="listbox" aria-expanded={open} disabled={!products.length} onClick={() => setOpen(value => !value)}>
-      {selected ? <ProductLabel product={selected} /> : <span className="studio-picker-text"><span>{products.length ? 'Chọn sản phẩm' : 'Chưa có sản phẩm TikTok'}</span></span>}
+      {selected ? <ProductLabel product={selected} /> : <span className="studio-picker-text"><span>{products.length ? placeholder : 'Chưa có sản phẩm TikTok'}</span></span>}
       <ChevronDown size={16} />
     </button>
     {open && <ul className="studio-picker-list" role="listbox">{products.map(product => <li key={product.id}>
