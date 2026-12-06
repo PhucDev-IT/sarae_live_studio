@@ -13,7 +13,7 @@ export function clock(ms: number, tenths = false) {
   return `${String(minutes).padStart(2, '0')}:${tenths ? seconds.toFixed(1).padStart(4, '0') : String(Math.floor(seconds)).padStart(2, '0')}`
 }
 
-function parseClock(text: string): number | null {
+export function parseClock(text: string): number | null {
   const match = text.trim().match(/^(?:(\d+):)?(\d+(?:[.,]\d+)?)$/)
   if (!match) return null
   const value = (Number(match[1] ?? 0) * 60 + Number(match[2].replace(',', '.'))) * 1000

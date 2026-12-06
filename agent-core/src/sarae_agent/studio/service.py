@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 from uuid import uuid4
 
@@ -26,7 +27,7 @@ from .chat_log import chat_csv, chat_filename
 from . import overlays as overlay_rules
 from .overlays import image_info
 from sarae_agent.overlay import schedule as overlay_schedule
-from . import media_thumbnails
+from . import media_cut, media_thumbnails
 
 
 # Validate both the suffix and FFprobe's actual demuxer. A renamed image or an
@@ -145,6 +146,12 @@ class StudioService:
         self.markers_revision = 1
         self._closed = False
         self._storage: StudioStorage | None = None
+        # One video cut at a time (media_cut). The transport sets the two callbacks: a LIVE must not lose the
+        # file it plays, and the library/LIVE timeline reload once a cut is published.
+        self._cut_job: dict | None = None
+        self._cut_runner: media_cut.Runner | None = None
+        self.cut_guard = lambda media_id, mode: None
+        self.on_media_changed = lambda media_id: None
         try:
             self.data_dir = data_root(data_dir)
             self.media_dir = self.data_dir / "media"
@@ -188,6 +195,9 @@ class StudioService:
                 "studio.media.import": (self._import_media, {"source_path", "product_id", "presenter_ids"}),
                 "studio.media.update": (self._update_media, {"id", "product_id", "presenter_ids", "worn_size"}),
                 "studio.media.delete": (self._delete_media, {"id"}),
+                "studio.media.cut": (self._start_cut, {"id", "remove", "mode"}),
+                "studio.media.cut_status": (self._cut_status, set()),
+                "studio.media.cut_cancel": (self._cancel_cut, set()),
                 "studio.media.markers.list": (self._list_markers, {"media_id"}),
                 "studio.media.markers.set": (self._set_markers, {"media_id", "markers"}),
                 "studio.media.overlays.list": (self._list_overlays, {"media_id"}),
@@ -215,6 +225,8 @@ class StudioService:
             raise StudioError("STORAGE_ERROR", "The studio service is closed.")
 
     def close(self) -> None:
+        if self._cut_runner is not None:
+            self._cut_runner.cancel()
         with self._lock:
             if not self._closed:
                 self._storage.close()
@@ -1188,6 +1200,8 @@ class StudioService:
             "SELECT COUNT(*) FROM media_markers WHERE media_id = ?", (row["id"],)).fetchone()[0]
         media["overlay_count"] = self._storage.connection.execute(
             "SELECT COUNT(*) FROM media_overlays WHERE media_id = ?", (row["id"],)).fetchone()[0]
+        job = self._cut_job
+        media["cutting"] = bool(job and job["media_id"] == row["id"] and job["state"] == "running")
         try:
             self.resolve_media(row["id"])
             media["status"] = "ready"
@@ -1441,6 +1455,161 @@ class StudioService:
         except (OSError, RuntimeError, StudioError):
             log.warning("Could not remove a deleted video's thumbnail: %s", media_id)
         return {"deleted": True}
+
+    # --- cutting parts out of a video (media_cut) ---------------------------------------------
+    def _start_cut(self, params: dict) -> dict:
+        """Start cutting the given ranges out of a video, in the background; the video is replaced in place."""
+        media_id = identifier(params.get("id"))
+        mode = params.get("mode", "fast")
+        if mode not in media_cut.MODES:
+            raise StudioError("VALIDATION_ERROR", "mode must be fast or precise.", {"field": "mode"})
+        if self._cut_job is not None and self._cut_job["state"] == "running":
+            raise StudioError("CUT_BUSY", "Đang cắt một video khác; đợi xong rồi cắt tiếp.")
+        row = self._media(media_id)
+        path = self.resolve_media(media_id)
+        if not row["duration_seconds"]:
+            raise StudioError("VALIDATION_ERROR", "Chưa đọc được thời lượng video; mở lại thư viện rồi thử lại.")
+        duration_ms = int(row["duration_seconds"] * 1000)
+        removed = media_cut.removed_ranges(params.get("remove"), duration_ms)
+        parts = media_cut.kept_parts(removed, duration_ms)
+        if sum(end - start for start, end in parts) < media_cut.MIN_RESULT_MS:
+            raise StudioError("VALIDATION_ERROR", "Video còn lại quá ngắn sau khi cắt.", {"field": "remove"})
+        self.cut_guard(media_id, mode)
+        job = {"media_id": media_id, "name": row["original_name"], "mode": mode, "state": "running",
+               "progress": 0.0, "message": "Đang cắt…",
+               "removed_ms": sum(end - start for start, end in removed)}
+        runner = media_cut.Runner()
+        self._cut_job, self._cut_runner = job, runner
+        identity = (row["relative_path"], row["size_bytes"], row["sha256"])
+        threading.Thread(target=self._run_cut, name="studio-media-cut", daemon=True,
+                         args=(job, runner, identity, path, parts, mode)).start()
+        return {"job": dict(job)}
+
+    def _cut_status(self, params: dict) -> dict:
+        return {"job": dict(self._cut_job) if self._cut_job else None}
+
+    def _cancel_cut(self, params: dict) -> dict:
+        if self._cut_job is not None and self._cut_job["state"] == "running" and self._cut_runner is not None:
+            self._cut_job["message"] = "Đang hủy…"
+            self._cut_runner.cancel()
+        return self._cut_status(params)
+
+    def _run_cut(self, job: dict, runner: media_cut.Runner, identity: tuple, path: Path,
+                 parts: list[tuple[int, int]], mode: str) -> None:
+        """Worker thread: FFmpeg runs without the service lock; only publication takes it."""
+        staged = work = None
+        suffix = path.suffix.lower()
+        allowed = VIDEO_FORMATS[suffix][0]
+        new_suffix = ".mp4" if mode == "precise" else suffix
+
+        def progress(fraction: float) -> None:
+            # The last 3% is verifying and publishing the new file.
+            job["progress"] = max(job["progress"], round(min(fraction, 1.0) * 0.97, 3))
+
+        began = time.monotonic()
+        try:
+            descriptor, name = tempfile.mkstemp(prefix=".import-cut-", suffix=".partial" + new_suffix,
+                                                dir=self._managed_dir())
+            os.close(descriptor)
+            staged = Path(name)
+            if mode == "precise":
+                job["encoder"] = media_cut.cut_precise(path, staged, allowed, parts, runner, progress)
+            else:
+                parts = media_cut.snap_to_keyframes(parts, media_cut.keyframes(path, allowed))
+                if sum(end - start for start, end in parts) < media_cut.MIN_RESULT_MS:
+                    raise StudioError("VALIDATION_ERROR", "Video còn lại quá ngắn sau khi cắt.")
+                imports = self.data_dir / "imports"
+                imports.mkdir(exist_ok=True)
+                work = Path(tempfile.mkdtemp(prefix="upload-cut-", dir=imports))
+                media_cut.cut_fast(path, staged, allowed, parts, work, runner, progress)
+            job["message"] = "Đang lưu video đã cắt…"
+            metadata = probe_video(staged) or {}
+            digest, size = media_cut.file_digest(staged)
+            result = self._publish_cut(job["media_id"], identity, staged, new_suffix, media_cut.segments(parts),
+                                       metadata, digest, size)
+            staged = None
+            note = f"{result['markers']} mốc ghim và {result['overlays']} overlay đã dời theo."
+            if result["overlays_dropped"]:
+                note += f" {result['overlays_dropped']} overlay nằm trong đoạn bị cắt nên đã bỏ."
+            took = round(time.monotonic() - began)
+            job.update(state="done", progress=1.0, message=f"Đã cắt xong trong {took} giây. {note}", result=result)
+        except media_cut.Cancelled:
+            job.update(state="cancelled", message="Đã hủy, video giữ nguyên.")
+        except StudioError as exc:
+            job.update(state="failed", message=exc.message, code=exc.code)
+        except Exception:
+            log.exception("Cutting a video failed")
+            job.update(state="failed", message="Không cắt được video; video giữ nguyên.", code="CUT_FAILED")
+        finally:
+            for path_left in [staged] + ([*work.iterdir()] if work is not None and work.exists() else []):
+                if path_left is not None:
+                    try:
+                        path_left.unlink(missing_ok=True)
+                    except OSError:
+                        log.warning("Could not remove a video cut staging file: %s", path_left.name)
+            if work is not None:
+                try:
+                    work.rmdir()
+                except OSError:
+                    pass
+            if self._cut_runner is runner:
+                self._cut_runner = None
+            try:
+                self.on_media_changed(job["media_id"])
+            except Exception:
+                log.exception("Could not announce a cut video")
+
+    def _publish_cut(self, media_id: str, identity: tuple, staged: Path, suffix: str,
+                     plan: list[media_cut.Segment], metadata: dict, digest: str, size: int) -> dict:
+        """Swap the cut file in and move markers/overlays, all or nothing."""
+        with self._lock:
+            self._ensure_open()
+            row = self._media(media_id)
+            if identity != (row["relative_path"], row["size_bytes"], row["sha256"]):
+                raise StudioError("MEDIA_CHANGED", "Video đã thay đổi trong lúc cắt; hãy cắt lại.")
+            self.cut_guard(media_id, "publish")
+            old = self._media_path(row)
+            target = self._managed_dir() / (media_id + suffix)
+            markers = media_cut.shift_markers(self._marker_rows([media_id]), plan)
+            overlays, dropped = media_cut.shift_overlays(self._overlay_rows([media_id]), plan)
+            overlays = overlay_rules.validate_overlays(overlays)
+            tombstone = old.with_name(".delete-" + old.name)
+            media_cut.replace_with_retry(old, tombstone)
+            placed = False
+            try:
+                os.replace(staged, target)
+                placed = True
+                with self._storage.transaction() as connection:
+                    connection.execute("""UPDATE media SET relative_path = ?, size_bytes = ?, sha256 = ?,
+                        mime_type = ?, duration_seconds = ?, width = ?, height = ?, metadata_probed = 1
+                        WHERE id = ?""", (target.name, size, digest, VIDEO_FORMATS[suffix][1],
+                                            metadata.get("duration_seconds"), metadata.get("width"),
+                                            metadata.get("height"), media_id))
+                    connection.execute("DELETE FROM media_markers WHERE media_id = ?", (media_id,))
+                    connection.executemany(
+                        "INSERT INTO media_markers(media_id, at_ms, action, product_id, seq) VALUES (?, ?, ?, ?, ?)",
+                        [(media_id, m["at_ms"], m["action"], m["product_id"], seq) for seq, m in enumerate(markers)])
+                    connection.execute("DELETE FROM media_overlays WHERE media_id = ?", (media_id,))
+                    connection.executemany("INSERT INTO media_overlays(media_id, position, data) VALUES (?, ?, ?)",
+                                           [(media_id, index, json.dumps(overlay, ensure_ascii=False))
+                                            for index, overlay in enumerate(overlays)])
+                    self.markers_revision += 1
+            except BaseException:
+                if placed:
+                    os.replace(target, staged)
+                os.replace(tombstone, old)
+                raise
+            try:
+                tombstone.unlink(missing_ok=True)
+            except OSError:
+                log.warning("Could not remove the uncut video: %s", tombstone.name)
+            try:
+                media_thumbnails.checked_path(
+                    self.data_dir, media_thumbnails.cache_name(media_id, row["sha256"])).unlink(missing_ok=True)
+            except (OSError, RuntimeError, StudioError):
+                log.warning("Could not remove the uncut video's thumbnail: %s", media_id)
+            return {"markers": len(markers), "overlays": len(overlays), "overlays_dropped": dropped,
+                    "duration_seconds": metadata.get("duration_seconds")}
 
     def _recover_imports(self) -> None:
         """Remove only our staging files and UUID copies left by a failed commit.

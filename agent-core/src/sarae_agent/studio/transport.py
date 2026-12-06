@@ -25,6 +25,7 @@ METHODS = (
     "studio.tiktok.status", "studio.tiktok.login", "studio.tiktok.connect", "studio.tiktok.sync",
     "studio.presenters.list", "studio.presenters.create", "studio.presenters.update", "studio.presenters.delete",
     "studio.media.list", "studio.media.import", "studio.media.update", "studio.media.delete", "studio.media.url", "studio.media.inspect", "studio.media.thumbnail",
+    "studio.media.cut", "studio.media.cut_status", "studio.media.cut_cancel",
     "studio.media.markers.list", "studio.media.markers.set", "studio.media.overlays.list", "studio.media.overlays.set",
     "studio.overlays.templates", "studio.overlays.assets.list", "studio.overlays.assets.import",
     "studio.overlays.assets.delete",
@@ -91,6 +92,8 @@ class StudioTransport:
         self.replies = None  # ReplyDesk, attached by the runtime
         self.account = None  # StudioAccount, attached by the runtime; None (tests, tools) means no license gate
         self.phone = None  # StudioPhone, attached by the runtime
+        service.cut_guard = self._cut_guard
+        service.on_media_changed = self._media_cut_done
 
     def _thumbnail_url(self, product: dict) -> dict:
         has_thumbnail = product.pop("has_thumbnail", False)
@@ -120,6 +123,22 @@ class StudioTransport:
         """A LIVE session is playing now (also while paused)."""
         engine = getattr(self.live, "engine", None)
         return bool(getattr(engine, "active", False))
+
+    def _cut_guard(self, media_id: str, mode: str) -> None:
+        """A running LIVE keeps the files it plays, and a precise (re-encoding) cut would starve it of CPU."""
+        if not self.live_running():
+            return
+        session = self.live._live_session()
+        if session is not None and media_id in session.get("video_ids", []):
+            raise StudioError("MEDIA_BUSY", "Video này nằm trong phiên LIVE đang phát. Dừng LIVE rồi hãy cắt.")
+        if mode == "precise":
+            raise StudioError("LIVE_RUNNING", "Đang LIVE: cắt chính xác làm máy chạy rất nặng, LIVE có thể bị giật. "
+                              "Hãy dùng Cắt nhanh, hoặc cắt chính xác sau khi tắt LIVE.")
+
+    def _media_cut_done(self, media_id: str) -> None:
+        self.emit("studio.changed", {"method": "studio.media.cut"})
+        if self.live is not None:
+            self.live.refresh()
 
     def _require_license(self, method: str) -> None:
         """docs/HYBRID_STUDIO_SERVER.md: without a valid license only the account screen works — but a running
@@ -213,7 +232,7 @@ class StudioTransport:
         elif method == "studio.overlays.assets.list":
             result = {"assets": [{**asset, "url": self._asset_url(asset["id"])} for asset in result["assets"]]}
         if method.rsplit(".", 1)[-1] in {"create", "update", "delete", "import"} or method in (
-                "studio.media.markers.set", "studio.media.overlays.set"):
+                "studio.media.markers.set", "studio.media.overlays.set", "studio.media.cut"):
             self.emit("studio.changed", {"method": method})
             if self.live is not None and method.split(".")[1] in {"media", "products"}:
                 # A running session pins by the new markers from its current position.

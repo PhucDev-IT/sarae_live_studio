@@ -300,6 +300,22 @@ export interface Media {
   status: 'ready' | 'missing'
   mime_type: string
   created_at: string
+  /** A cut of this video is running (studio.media.cut). */
+  cutting?: boolean
+}
+
+export type CutMode = 'fast' | 'precise'
+export interface CutRange { start_ms: number; end_ms: number }
+export interface CutJob {
+  media_id: string
+  name: string
+  mode: CutMode
+  state: 'running' | 'done' | 'failed' | 'cancelled'
+  /** 0..1 */
+  progress: number
+  message: string
+  removed_ms: number
+  code?: string
 }
 
 export interface StudioStatus {
@@ -487,6 +503,10 @@ export const studioClient = {
   updateLiveSession: async (id: string, input: { title?: string; video_ids?: string[]; video_order?: VideoOrder; video_loop?: boolean }) => (await request<{ session: LiveSession }>('studio.live.sessions.update', { id, ...input })).session,
   listMarkers: async (mediaId: string) => (await request<{ markers: MediaMarker[] }>('studio.media.markers.list', { media_id: mediaId })).markers,
   setMarkers: async (mediaId: string, markers: MarkerInput[]) => (await request<{ markers: MediaMarker[] }>('studio.media.markers.set', { media_id: mediaId, markers })).markers,
+  /** Starts cutting `remove` out of the video in the background; poll cutStatus. The video is replaced in place. */
+  cutMedia: async (id: string, remove: CutRange[], mode: CutMode) => (await request<{ job: CutJob }>('studio.media.cut', { id, remove, mode })).job,
+  cutStatus: async () => (await request<{ job: CutJob | null }>('studio.media.cut_status')).job,
+  cutCancel: async () => (await request<{ job: CutJob | null }>('studio.media.cut_cancel')).job,
   listOverlays: (mediaId: string) => request<VideoOverlays>('studio.media.overlays.list', { media_id: mediaId }),
   setOverlays: (mediaId: string, overlays: Overlay[]) => request<VideoOverlays>('studio.media.overlays.set', { media_id: mediaId, overlays }),
   overlayTemplates: () => request<OverlayTemplates>('studio.overlays.templates'),
