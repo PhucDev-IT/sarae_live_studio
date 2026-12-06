@@ -165,6 +165,38 @@ Khác dev để thao tác nhanh: mốc ghim **gắn với video trong thư việ
 
 Kiểm thử tự động với obs-websocket giả, MP4 thật và executor chạy thử; giao diện chạy với core thật, OBS giả lập. **Chưa thử OBS thật và chưa ghim thật trên TikTok.** Overlay theo mốc: xem mục "Overlay theo mốc trên video (như dev)" bên dưới; truyền sang điện thoại tạm hoãn.
 
+### Bản 720p cho điện thoại (06/12/2026)
+
+Khi phát qua điện thoại (`voice_output = "phone"`), điện thoại vẽ mọi video vào khung 720x1280. Gửi nguyên file 1080x1920 thì điện thoại phải giải mã gấp 2,25 lần số điểm ảnh rồi thu nhỏ. Trên tapas khi máy nóng và TikTok đang mã hóa, Studio bỏ khoảng 1,6 khung nguồn mỗi giây, nhìn thấy hình giật.
+
+`phone/proxy.py` tạo một bản riêng cho điện thoại:
+- Kích thước là cỡ nhỏ nhất vẫn phủ kín khung 720x1280, ví dụ 1080x1920 thành 720x1280.
+- H.264 High, khung khóa 2 giây, giữ nguyên số khung hình, tiếng chép nguyên.
+- Thời lượng và mốc thời gian giống file gốc.
+
+Cách chạy:
+- Mã hóa bằng NVENC nếu máy có card NVIDIA, nếu không thì dùng libx264. Mỗi lần chỉ chạy một FFmpeg.
+- Bản chỉ tạo một lần cho mỗi nội dung file (đường dẫn, dung lượng, mtime), lưu ở `<data root>/phone_media`.
+- File gốc không đổi; OBS và máy tính vẫn dùng file gốc.
+- Video đã gần cỡ khung (hệ số thu nhỏ từ 0,85 trở lên) được gửi nguyên.
+- Nếu tạo bản lỗi (thiếu FFmpeg, sai kích thước hoặc thời lượng), Sarae gửi file gốc như trước.
+
+`AssetSyncer`:
+- Luồng nền (tải trước video của phiên) tạo bản 720p rồi mới gửi.
+- Luồng gấp (video cần phát ngay) không chờ. Chưa có bản 720p thì gửi file gốc.
+- Một video đã gửi bằng file nào thì giữ file đó đến khi tắt Sarae hoặc file đổi, nên không bao giờ đổi file giữa lúc đang phát.
+- Trạng thái thiết bị có thêm `preparing_phone_copy`, là tên video đang được tạo bản.
+
+Video mới nên tạo sẵn bản 720p trước buổi LIVE. Nếu không, phiên đầu tiên sẽ gửi file gốc:
+
+```
+cd agent-core
+set PYTHONPATH=src
+.venv\Scripts\python.exe -m sarae_agent.phone.proxy "<đường dẫn video>"...
+```
+
+Một video 58 phút 1080x1920 mất khoảng 7 phút với NVENC; bản 720p khoảng 1,6 GB (bản gốc 2,4 GB). Thư mục `phone_media` chưa tự dọn; xóa tay khi không cần.
+
 ### Overlay theo mốc trên video (như dev)
 
 Như dev (`docs/LIVE_OVERLAYS.md`): overlay là lớp đồ họa (thông tin sản phẩm, giá, bảng size, ảnh, chữ…) hiện trên video LIVE trong một khoảng thời gian của video. Khác dev giống mốc ghim: overlay **gắn với video trong thư viện**, tự lưu, không có bước nháp → duyệt → kích hoạt.

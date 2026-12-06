@@ -45,6 +45,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from sarae_agent.phone.api import PhoneError, PhoneLink, phone_link
+from sarae_agent.phone.proxy import PhoneProxies
 
 log = logging.getLogger("sarae.phone")
 
@@ -97,7 +98,7 @@ class _Hub:
         self._lock = threading.Lock()
         self._subscribers: list[Any] = []
         self._locked: dict[str, bool] = {}
-        self.syncer = AssetSyncer(link)
+        self.syncer = AssetSyncer(link, _phone_proxies())
         self.upcoming: Callable[[], str | None] | None = None  # the file the playback engine plays next
         self.subscribe(self.syncer)
         link.on_device_connected(self._connected)
@@ -164,6 +165,16 @@ _hub_lock = threading.Lock()
 _hub: _Hub | None = None
 
 
+def _phone_proxies() -> PhoneProxies | None:
+    """720x1280 copies for the phone (phone/proxy.py), kept in the data root; None when it cannot be created."""
+    try:
+        from sarae_agent.config import paths
+        return PhoneProxies(paths.root / "phone_media")
+    except Exception:  # noqa: BLE001 - the phone gets the originals, as before
+        log.exception("Phone copies unavailable")
+        return None
+
+
 def hub(config) -> _Hub:
     """The dispatcher of the process-wide PhoneLink (a new one when tests install another link)."""
     global _hub
@@ -197,10 +208,16 @@ def presync(config, paths: list[Path]) -> None:
 class AssetSyncer:
     """Publishes local files (asset ids from PhoneLink) and keeps track of which ones each phone has in its current
     link session. Two lanes per phone: ``urgent`` (the file the clock needs now) and ``background`` (the session's
-    files, in order), so a long pre-sync never delays the video on air."""
+    files, in order), so a long pre-sync never delays the video on air.
 
-    def __init__(self, link: PhoneLink):
+    With ``proxies`` a video goes to the phone as its 720x1280 copy (phone/proxy.py). The background lane makes the
+    copy first; the urgent lane never waits for one: without a finished copy it sends the original (and the copy is
+    made by the background lane for a later session). A path keeps the asset it was first published as while the
+    process runs and the file is unchanged, so a video on air is never swapped for its copy mid-play."""
+
+    def __init__(self, link: PhoneLink, proxies: PhoneProxies | None = None):
         self._link = link
+        self.proxies = proxies
         self._cond = threading.Condition()
         self._published: dict[str, tuple[int, int, str]] = {}  # path -> (size, mtime_ns, asset id)
         self._paths: dict[str, str] = {}                        # asset id -> path
@@ -235,13 +252,23 @@ class AssetSyncer:
         with self._cond:
             return self._paths.get(asset_id) if asset_id else None
 
-    def publish(self, path: str, kind: str = "video") -> str:
+    def publish(self, path: str, kind: str = "video", *, urgent: bool = True) -> str:
         known = self.asset_id(path)
         if known is not None:
             return known
         stat = self._stat(path)
-        asset = self._link.publish_file(Path(path), kind)
+        source = Path(path)
+        if kind == "video" and self.proxies is not None:
+            ready = self.proxies.ready(path)
+            source = ready if ready is not None else (source if urgent else self.proxies.ensure(path))
+            known = self.asset_id(path)  # the other lane published it while the copy was made: keep that one
+            if known is not None:
+                return known
+        asset = self._link.publish_file(source, kind)
         with self._cond:
+            known = self._published.get(path)
+            if known is not None and stat is not None and known[:2] == stat:
+                return known[2]
             if stat is not None:
                 self._published[path] = (*stat, asset)
             self._paths[asset] = path
@@ -362,7 +389,7 @@ class AssetSyncer:
                 path = queue.pop(0)
                 self._busy.setdefault(device_id, set()).add(path)
             try:
-                self._sync_one(device_id, path)
+                self._sync_one(device_id, path, urgent=lane == "urgent")
             finally:
                 with self._cond:
                     self._busy.get(device_id, set()).discard(path)
@@ -375,10 +402,10 @@ class AssetSyncer:
             if once:
                 return
 
-    def _sync_one(self, device_id: str, path: str) -> None:
+    def _sync_one(self, device_id: str, path: str, *, urgent: bool = True) -> None:
         started = self.clock()
         try:
-            asset = self.publish(path, "video")
+            asset = self.publish(path, "video", urgent=urgent)
             if self.has(device_id, asset):
                 return
             if not self._link.ensure_assets(device_id, [asset], timeout=VIDEO_SYNC_TIMEOUT):
@@ -409,7 +436,9 @@ class AssetSyncer:
             queued = sum(len(self._queues.get((device_id, lane), [])) for lane in ("urgent", "background"))
             errors = [(p, e[0]) for (d, p), e in self._errors.items() if d == device_id]
             synced = len(self._synced.get(device_id, set()))
+        preparing = self.proxies.preparing if self.proxies is not None else None
         return {"syncing": [_name(p) for p in busy], "queued": queued, "synced": synced,
+                "preparing_phone_copy": preparing,
                 "sync_error": ({"file": _name(errors[-1][0]), "error": errors[-1][1]} if errors else None)}
 
 
