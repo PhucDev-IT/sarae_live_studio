@@ -205,16 +205,22 @@ def test_driver_install_registers_both_dlls_once(tmp_path, monkeypatch):
     registered = {"path": None}
     monkeypatch.setattr(camera_driver, "registered_path", lambda: registered["path"])
     monkeypatch.setattr(camera_driver, "bundled_folder", lambda: folder)
+    monkeypatch.setenv("ProgramW6432", str(tmp_path / "Program Files"))
+    target = tmp_path / "Program Files" / "Sarae Virtual Camera"
     assert camera_driver.status() == {"installed": False, "path": None, "can_install": True}
     commands = []
 
     def elevated(arguments):
         commands.append(arguments)
-        registered["path"] = str(folder / "obs-virtualcam-module64.dll")
+        registered["path"] = str(target / "obs-virtualcam-module64.dll")
         return 0
 
     assert camera_driver.install(run_elevated=elevated)["installed"]
     assert commands[0].count("regsvr32.exe /i /s") == 2 and "module32" in commands[0] and "module64" in commands[0]
+    # registered from Program Files, never from the install folder (an update could not overwrite a loaded DLL)
+    assert f'copy /y "{folder}\\*" "{target}"' in commands[0]
+    assert f'regsvr32.exe /i /s "{target / "obs-virtualcam-module64.dll"}"' in commands[0]
+    assert f'regsvr32.exe /i /s "{folder / "obs-virtualcam-module64.dll"}"' not in commands[0]
     camera_driver.install(run_elevated=elevated)
     assert len(commands) == 1, "already registered (or OBS installed): nothing to do"
 

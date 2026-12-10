@@ -1,16 +1,29 @@
 ; Sarae Live Studio NSIS hooks (bundle.windows.nsis.installerHooks in tauri.conf.json).
 ;
-; Studio can register the OBS Virtual Camera driver shipped in <install dir>\obs-virtualcam\ (one UAC prompt, from
-; the app). Uninstalling removes that registration, but only when it still points into this install folder: a camera
+; Studio registers the OBS Virtual Camera driver shipped in <install dir>\obs-virtualcam\ when the operator asks (one
+; UAC prompt, from the app): it copies the files to $PROGRAMFILES64\Sarae Virtual Camera\ and registers them there
+; (agent-core obs/camera_driver.py). Uninstalling removes that registration and folder, but only when the
+; registration points there (or into the install folder, where versions up to 0.4.1 registered it): a camera
 ; registered by a real OBS Studio install is never touched.
+;
+; Upgrading runs the old version's uninstaller first, in place (_?=$INSTDIR, so $EXEDIR is the install folder), or
+; with /UPDATE: the camera must stay registered then, or every update would cost the operator the driver.
+
+!macro SARAE_UNREGISTER_CAMERA DIR
+  StrLen $1 "${DIR}"
+  StrCpy $2 $0 $1
+  ${If} $2 == "${DIR}"
+    ExecShellWait "runas" "$SYSDIR\cmd.exe" '/c regsvr32.exe /u /s "${DIR}obs-virtualcam-module32.dll" & regsvr32.exe /u /s "${DIR}obs-virtualcam-module64.dll" & rmdir /s /q "$PROGRAMFILES64\Sarae Virtual Camera"' SW_HIDE
+  ${EndIf}
+!macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
-  SetRegView 64
-  ReadRegStr $0 HKLM "SOFTWARE\Classes\CLSID\{A3FCE0F5-3493-419F-958A-ABA1250EC20B}\InprocServer32" ""
-  SetRegView lastused
-  StrLen $1 "$INSTDIR\obs-virtualcam\"
-  StrCpy $2 $0 $1
-  ${If} $2 == "$INSTDIR\obs-virtualcam\"
-    ExecShellWait "runas" "$SYSDIR\cmd.exe" '/c regsvr32.exe /u /s "$INSTDIR\obs-virtualcam\obs-virtualcam-module32.dll" & regsvr32.exe /u /s "$INSTDIR\obs-virtualcam\obs-virtualcam-module64.dll"' SW_HIDE
+  ${If} $UpdateMode <> 1
+  ${AndIf} $EXEDIR != $INSTDIR
+    SetRegView 64
+    ReadRegStr $0 HKLM "SOFTWARE\Classes\CLSID\{A3FCE0F5-3493-419F-958A-ABA1250EC20B}\InprocServer32" ""
+    SetRegView lastused
+    !insertmacro SARAE_UNREGISTER_CAMERA "$PROGRAMFILES64\Sarae Virtual Camera\"
+    !insertmacro SARAE_UNREGISTER_CAMERA "$INSTDIR\obs-virtualcam\"
   ${EndIf}
 !macroend
