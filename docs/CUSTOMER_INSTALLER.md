@@ -27,7 +27,7 @@ desktop\scripts\build-windows.bat
 | GUI | `SaraeAgent.exe` |
 | Sidecar Python đã đóng gói | `sarae-agent-core.exe` |
 | FFmpeg / FFprobe (+ giấy phép GPL) | `ffmpeg\ffmpeg.exe`, `ffmpeg\ffprobe.exe`, `ffmpeg\LICENSE.txt` |
-| Driver camera ảo cho chế độ không OBS (+ GPLv2 của OBS) | `obs-virtualcam\`; chỉ đăng ký khi khách bấm "Cài driver camera ảo" (một lần UAC); trình gỡ hủy đăng ký nếu đăng ký còn trỏ vào thư mục cài |
+| Driver camera ảo cho chế độ không OBS (+ GPLv2 của OBS) | `obs-virtualcam\`; chỉ đăng ký khi khách bấm "Cài driver camera ảo" (một lần UAC): chép sang `%ProgramFiles%\Sarae Virtual Camera\` rồi đăng ký từ đó, nên cập nhật bản mới không đụng tới driver; trình gỡ (khi gỡ hẳn, không phải khi nâng cấp) hủy đăng ký nếu đăng ký trỏ vào thư mục đó hoặc thư mục cài của bản cũ |
 | **Dữ liệu Studio** (SQLite, video, sản phẩm, cấu hình AI, khóa) | `%LOCALAPPDATA%\SaraeLiveStudio\` |
 | Dữ liệu WebView2 của giao diện | `%LOCALAPPDATA%\vn.sarae.agent\` |
 | Thư viện Python tạm của sidecar | `%TEMP%\_MEI*`, tự dọn khi Core thoát |

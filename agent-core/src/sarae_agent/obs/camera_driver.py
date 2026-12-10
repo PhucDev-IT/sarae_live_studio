@@ -3,8 +3,12 @@
 Customer PCs with 8 GB RAM have no OBS. The installer carries only OBS's virtual camera driver (two DLLs, the
 placeholder image and its GPLv2 license) in ``<install dir>\\obs-virtualcam\\``; it is not registered at install
 time (the installer runs without admin rights). The operator registers it once from the LIVE mode settings, which
-asks Windows for admin rights (one UAC prompt). The uninstaller unregisters it again (desktop/src-tauri/windows/
-hooks.nsh), but only when the registration still points into the install folder.
+asks Windows for admin rights (one UAC prompt): the files are copied to ``%ProgramFiles%\\Sarae Virtual Camera\\``
+and registered from there. Never from the install folder: every app that lists cameras (TikTok LIVE Studio)
+loads the DLL and locks it, so an update could not overwrite it ("error opening file for writing"), and the
+per-user install folder is writable without admin rights while elevated programs load the DLL too.
+The uninstaller unregisters it again (desktop/src-tauri/windows/hooks.nsh), but not when the installer runs it to
+upgrade, and only when the registration points into that folder (or the install folder of older versions).
 
 This driver, unlike Unity Capture, offers TikTok LIVE Studio exactly the size Studio sends (portrait 720x1280).
 A PC with OBS Studio installed has it already: then nothing is installed.
@@ -23,6 +27,7 @@ log = logging.getLogger("sarae.camera")
 CLSID = "{A3FCE0F5-3493-419F-958A-ABA1250EC20B}"
 FOLDER = "obs-virtualcam"
 DLLS = ("obs-virtualcam-module32.dll", "obs-virtualcam-module64.dll")
+TARGET_NAME = "Sarae Virtual Camera"  # under %ProgramFiles%; hooks.nsh uses the same name
 ERROR_CANCELLED = 1223
 
 
@@ -46,6 +51,12 @@ def bundled_folder() -> Path | None:
         return None
     candidate = Path(sys.executable).parent / FOLDER
     return candidate if all((candidate / name).is_file() for name in DLLS) else None
+
+
+def target_folder() -> Path:
+    """Where the driver is registered from: a folder only admins can write, outside the install folder."""
+    program_files = os.environ.get("ProgramW6432") or os.environ.get("ProgramFiles") or r"C:\Program Files"
+    return Path(program_files) / TARGET_NAME
 
 
 def status() -> dict:
@@ -96,8 +107,11 @@ def install(run_elevated=_run_elevated) -> dict:
     if folder is None:
         raise AgentError("CAMERA_DRIVER_MISSING", "Bộ cài không có driver camera ảo. Cài lại Sarae Live Studio "
                                                   "bản mới, hoặc cài OBS Studio để có OBS Virtual Camera.")
-    commands = " & ".join(f'regsvr32.exe /i /s "{folder / name}"' for name in DLLS)
-    log.info("Cài driver camera ảo từ %s", folder)
+    target = target_folder()
+    # A copy that fails because an older DLL is still loaded keeps that DLL, which works: register it anyway.
+    commands = " & ".join([f'mkdir "{target}" 2>nul', f'copy /y "{folder}\\*" "{target}" >nul',
+                           *(f'regsvr32.exe /i /s "{target / name}"' for name in DLLS)])
+    log.info("Cài driver camera ảo từ %s vào %s", folder, target)
     code = run_elevated(f"/c {commands}")
     if registered_path() is None:
         raise AgentError("CAMERA_DRIVER_FAILED", f"Đăng ký driver camera ảo không thành công (mã {code}).")
