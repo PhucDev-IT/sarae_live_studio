@@ -317,28 +317,50 @@ def sent_data(fake, index=0) -> dict:
     return json.loads(fake.calls[index]["body"]["contents"][0]["parts"][0]["text"].removeprefix("DATA:\n"))
 
 
-SHOP = {"policies": {"shipping": "Freeship đơn từ 300k, giao 2-4 ngày", "inspection": "Được kiểm tra hàng trước khi nhận"},
+SHOP = {"policies": {"shipping": "Giao 2-4 ngày, đơn từ 300k được gói quà", "inspection": "Được kiểm tra hàng trước khi nhận"},
         "qa": [{"keywords": ["kiểm hàng"], "answer": "Bạn được kiểm hàng trước khi nhận ạ."}]}
 
 
 def test_shop_knowledge_is_saved_validated_and_reaches_the_prompt(studio):
-    ai, fake = ai_for(studio, {"intent": "ASK_SHIPPING", "reply": "Shop freeship đơn từ 300k ạ.", "needs_review": False,
+    ai, fake = ai_for(studio, {"intent": "ASK_SHIPPING", "reply": "Đơn từ 300k shop gói quà ạ.", "needs_review": False,
                                "reason": "chính sách"})
     assert ai.shop() == {"policies": {"shipping": "", "returns": "", "inspection": "", "payment": "", "other": ""},
                          "qa": []}
     saved = ai.shop_save(SHOP)
-    assert saved["policies"]["shipping"] == "Freeship đơn từ 300k, giao 2-4 ngày" and saved["policies"]["returns"] == ""
+    assert saved["policies"]["shipping"] == "Giao 2-4 ngày, đơn từ 300k được gói quà" and saved["policies"]["returns"] == ""
     assert ai.shop() == saved
     assert error_code(lambda: ai.shop({"x": 1})) == "VALIDATION_ERROR"
     assert error_code(lambda: ai.shop_save({"policies": {"warranty": "1 năm"}})) == "VALIDATION_ERROR"
     assert ai.shop() == saved  # a rejected save keeps the previous knowledge
     result = ai.reply({"comment": "ship sao shop"})
     shop = sent_data(fake)["SHOP"]
-    assert shop["chinh_sach"] == {"giao hàng, phí ship": "Freeship đơn từ 300k, giao 2-4 ngày",
+    assert shop["chinh_sach"] == {"giao hàng, phí ship": "Giao 2-4 ngày, đơn từ 300k được gói quà",
                                   "kiểm hàng khi nhận": "Được kiểm tra hàng trước khi nhận"}
     assert shop["hoi_dap"] == [{"tu_khoa": ["kiểm hàng"], "tra_loi": "Bạn được kiểm hàng trước khi nhận ạ."}]
     # 300k is in the shop's own words, so the reply quoting it is kept.
-    assert result["reply"] == "Shop freeship đơn từ 300k ạ." and result["needs_review"] is False
+    assert result["reply"] == "Đơn từ 300k shop gói quà ạ." and result["needs_review"] is False
+
+
+def test_free_shipping_is_never_saved_told_to_the_ai_or_said(studio):
+    """PM 9 Dec 2026: the shop never promises free shipping; the fee depends on each viewer's TikTok account."""
+    ai, fake = ai_for(studio, {"intent": "ASK_SHIPPING", "reply": "Shop freeship toàn quốc ạ. Giao 2-4 ngày nha.",
+                               "needs_review": False, "reason": "chính sách"})
+    with pytest.raises(StudioError) as caught:
+        ai.shop_save({"policies": {"shipping": "Miễn phí vận chuyển. Giao 2-4 ngày"}})
+    assert "Chính sách giao hàng, phí ship" in caught.value.message and "tùy tài khoản TikTok" in caught.value.message
+    assert error_code(lambda: ai.shop_save({"qa": [{"keywords": ["ship"], "answer": "Shop bao ship ạ"}]})) \
+        == "VALIDATION_ERROR"
+    saved = ai.shop_save({"policies": {"shipping": "Phí ship thì tùy tài khoản TikTok của mỗi người, có tài khoản được "
+                                                   "TikTok hỗ trợ phí ship. Giao 2-4 ngày"}})
+    assert "TikTok hỗ trợ phí ship" in saved["policies"]["shipping"]
+    # A shop saved before the rule: the promise is not given to the AI, and a reply saying it loses that sentence.
+    from sarae_agent.studio.knowledge import SETTING_KEY as SHOP_KEY
+    studio.set_setting(SHOP_KEY, {"policies": {"shipping": "Freeship toàn quốc. Giao 2-4 ngày"},
+                                  "qa": [{"keywords": ["ship"], "answer": "Miễn phí ship ạ"}]})
+    result = ai.reply({"comment": "ship sao shop"})
+    shop = sent_data(fake)["SHOP"]
+    assert shop["chinh_sach"] == {"giao hàng, phí ship": "Giao 2-4 ngày"} and shop["hoi_dap"] is None
+    assert result["reply"] == "Giao 2-4 ngày nha." and "freeship" in result["reason"]
 
 
 def test_empty_shop_and_no_history_leave_the_prompt_keys_out(studio):
@@ -445,14 +467,14 @@ def test_smart_size_gives_the_ai_the_computed_size_and_the_seller_the_reason(stu
     from test_studio_sizing import CHART
     product = create_product(studio, "Set nỉ", product_id=801)
     studio.dispatch("studio.products.update", {"id": product["id"], "facts": {"sizes": CHART}})
-    ai, fake = ai_for(studio, {"intent": "ASK_SIZE", "reply": "Mình 49kg mặc size S vừa nha.", "needs_review": False,
+    ai, fake = ai_for(studio, {"intent": "ASK_SIZE", "reply": "Mình 49kg mặc size M nha.", "needs_review": False,
                                "reason": "bảng size"})
     result = ai.reply({"comment": "m52-49kg mặc size gì", "product_id": product["id"]}, smart_size=True)
     prompt = json.dumps(fake.calls[-1]["body"], ensure_ascii=False)
     assert "TU_VAN_SIZE" in prompt and "5b." in prompt
     # The seller's note never reaches the AI, so it can never be said on air.
     assert "thấp hơn M 9cm" not in prompt
-    assert result["reason"] == "Size: S · 49kg chỉ hơn mốc S 1.5kg, cao 1m52 thấp hơn M 9cm · bảng size"
+    assert result["reason"] == "Size: M · 49kg thuộc M · cao 1m52 thấp hơn M 9cm · bảng size"
     # Switched off: the AI works from the chart alone, as before.
     result = ai.reply({"comment": "m52-49kg mặc size gì", "product_id": product["id"]})
     assert "TU_VAN_SIZE" not in json.dumps(fake.calls[-1]["body"], ensure_ascii=False).split("DATA:")[-1]

@@ -377,7 +377,7 @@ TEMPLATES = [
     {"template": "TEXT_CARD", "label": "Thẻ chữ", "duration_ms": 5000, **FADE_UP,
      "layout": {"x": 0.1, "y": 0.2, "width": 0.8, "height": 0.07},
      "elements": [{"kind": "shape", "fill": CORAL, "radius": 0.5},
-                  _text("Freeship toàn quốc", _frame(0.05, 0.12, 0.9, 0.76), 36, 800, "#FFFFFF", "center")]},
+                  _text("Giao hàng toàn quốc", _frame(0.05, 0.12, 0.9, 0.76), 36, 800, "#FFFFFF", "center")]},
     {"template": "CAPTION", "label": "Chữ trên video", "duration_ms": 5000, **FADE_UP,
      "layout": {"x": 0.06, "y": 0.3, "width": 0.88, "height": 0.07},
      "elements": [_text("Mặc là xinh, đi đâu cũng hợp", _frame(0, 0, 1, 1), 44, 800, "#FFFFFF", "center", shadow=True)]},

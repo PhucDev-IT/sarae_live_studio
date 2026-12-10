@@ -1,4 +1,5 @@
-"""Size advice computed in code: weight picks the size, height adjusts it (the shop's rules, with real comments)."""
+"""Size advice computed in code: weight is required and picks the size; height picks between two sizes and says long or
+short (PM 9 Dec 2026, with real comments)."""
 from __future__ import annotations
 
 import pytest
@@ -31,11 +32,11 @@ def test_body_numbers_as_viewers_type_them(text, expected):
 @pytest.mark.parametrize("height, weight, size, remark", [
     (148, 42, "S", None),     # 2cm under the chart: not worth saying
     (145, 45, "S", "dai"),    # 5cm under: say it, kindly
-    (152, 49, "S", None),     # 1.5kg over S and 9cm short of M: S fits better than a long M
+    (152, 49, "M", "dai"),    # 1.5kg over S, 9cm short of M: never moved down a size (PM 9 Dec 2026)
     (150, 50, "M", "dai"),    # 2.5kg over S: stays M, a little long
     (172, 50, "M", "ngan"),   # taller than M by 7cm
     (175, 60, "L", "ngan"),   # taller than the whole chart: still L
-    (160, 56, "M", None),     # 0.5kg over M, 1cm short of L
+    (160, 56, "L", "dai"),    # 0.5kg over M: L by weight, 6cm short of L said
     (160, 55, "M", None),     # 1cm short of M: no remark
     (155, 55, "M", "dai"),    # 7.5kg over S, 6cm short of M
     (160, 47.8, "S", None),   # chart gap 47.5-48: height chooses S
@@ -43,8 +44,8 @@ def test_body_numbers_as_viewers_type_them(text, expected):
     (163, 52, "M", None),
     (168, 54.5, "M", None),   # taller and close to L: keeps M (a lean viewer would swim in L)
     (161, 49, "M", None),     # short by 0, nothing to adjust
-    (158, 48.5, "S", None),   # 1kg over S, 3cm short of M
-    (158, 49, "M", None),     # 1.5kg over S but only 3cm short: tolerance stays 1kg
+    (158, 48.5, "M", None),   # 1kg over S, 3cm short of M: the weight's size
+    (158, 49, "M", None),
 ])
 def test_weight_picks_the_size_and_height_adjusts_it(height, weight, size, remark):
     result = advise(CHART, height, weight)
@@ -55,7 +56,7 @@ def test_weight_picks_the_size_and_height_adjusts_it(height, weight, size, remar
 
 
 def test_the_reason_reads_at_a_glance():
-    assert advise(CHART, 152, 49)["ly_do"] == "S · 49kg chỉ hơn mốc S 1.5kg, cao 1m52 thấp hơn M 9cm"
+    assert advise(CHART, 152, 49)["ly_do"] == "M · 49kg thuộc M · cao 1m52 thấp hơn M 9cm"
     assert advise(CHART, 150, 50)["ly_do"] == "M · 50kg thuộc M · cao 1m50 thấp hơn M 11cm"
 
 
@@ -82,7 +83,7 @@ def test_a_length_question_always_gets_the_length():
 
 def test_numbers_from_the_viewers_earlier_comment_count():
     history = [{"khach": "em 1m52 ạ", "shop": "Mình nặng bao nhiêu kg ạ?", "cung_mau_dang_live": True}]
-    assert advice_for("49kg", history, CHART)["size"] == "S"
+    assert advice_for("49kg", history, CHART)["size"] == "M"
     # A comment about something else gets no size advice, even with a weight given before.
     assert advice_for("đã săn 179k", [{"khach": "52kg", "shop": "M", "cung_mau_dang_live": True}], CHART) is None
     # Another product's numbers are not reused.
@@ -94,6 +95,9 @@ def test_a_height_alone_asks_for_the_weight():
     advice = advice_for("M7 muốn mặc s dc k", None, CHART)
     assert advice == {"can_hoi_can_nang": True, "ly_do": "chỉ có chiều cao 1m70, cần cân nặng để tư vấn size"}
     assert advice_for("1m65 e", None, CHART)["can_hoi_can_nang"] is True
+    # PM 9 Dec 2026: the weight is required, also when the viewer asks whether it runs long
+    assert advice_for("m65 mặc được không", None, CHART)["can_hoi_can_nang"] is True
+    assert advice_for("1m55 mặc có dài không", None, CHART)["can_hoi_can_nang"] is True
     # A length question with a height is answered from the chart (rule 7), not with a weight question.
     assert advice_for("Quần dài bn ạ, em 1m75 ạ", None, CHART) is None
     # Without heights or weights in the chart there is nothing to compute.

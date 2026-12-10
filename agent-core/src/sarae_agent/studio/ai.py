@@ -22,7 +22,8 @@ from typing import Callable
 from urllib.parse import urlsplit
 
 from .knowledge import SETTING_KEY as SHOP_SETTING_KEY
-from .knowledge import allowed_money, load_shop, shop_prompt_context, tidy_reply, validate_shop
+from .knowledge import (allowed_money, load_shop, shop_free_shipping_problems, shop_prompt_context, tidy_reply,
+                        validate_shop)
 from .models import StudioError
 from .sizing import advice_for
 from .service import StudioService
@@ -276,11 +277,13 @@ def reply_prompt(comment: str, username: str, product: dict | None, *, shop: dic
         "với kg, ký, cân, hoặc số đứng riêng. Khách chỉ cho chiều cao thì không coi đó là cân nặng.Khách chỉ cho cân nặng thì gợi ý size theo cân nặng "
         "luôn, không bắt hỏi chiều cao, không nói 'chưa xác định được'; needs_review = false. Cân nặng rơi vào 2 size thì nêu "
         "cả hai (size nhỏ nếu thích ôm, size lớn nếu thích rộng). Có cả chiều cao thì dùng cả hai; nếu hai số chỉ ra size khác "
-        "nhau thì ưu tiên cân nặng. Chỉ cho chiều cao thì gợi ý theo chiều cao nếu bảng có. Số nằm trong bảng thì trả lời "
+        "nhau thì ưu tiên cân nặng. Cân nặng là BẮT BUỘC để tư vấn size: khách chỉ cho chiều cao (kể cả hỏi 'm65 mặc được "
+        "không', 'mét mấy mặc được') thì KHÔNG chọn size, KHÔNG nói mặc được hay không, chỉ xin thêm cân nặng theo mẫu "
+        "'Mình cho shop xin thêm cân nặng để shop tư vấn chính xác nha.'. Số nằm trong bảng thì trả lời "
         "đúng một câu ngắn theo mẫu 'Mình 54kg mặc size M vừa nha.' Số nằm ngoài bảng size thì chỉ trả lời đúng một câu "
         "theo mẫu 'Mẫu này có size đến 65kg thôi ạ.' (số lớn nhất của bảng; nhỏ hơn bảng thì 'Mẫu này có size từ 40kg "
         "thôi ạ.'), rồi dừng: KHÔNG thêm câu nào khác, không giải thích là nằm ngoài bảng, không nói cam kết hay không vừa. "
-        "Chỉ hỏi cân nặng khi khách hỏi size mà chưa cho số nào. Bảng size chỉ đo theo các số trong "
+        "Khách hỏi size mà chưa cho cân nặng thì hỏi cân nặng. Bảng size chỉ đo theo các số trong "
         "thong_tin.bang_size_chi_theo: số khách đưa mà bảng không đo (ví dụ chiều cao khi bảng chỉ theo cân nặng) thì bỏ qua "
         "im lặng, KHÔNG nhắc tới, không nói 'chưa xác định', 'chưa có thông tin' hay xin lỗi về số đó.\n"
         "5b. Có TU_VAN_SIZE nghĩa là app đã tính sẵn size từ số khách đưa và bảng size: dùng ĐÚNG kết quả đó, KHÔNG tự "
@@ -291,7 +294,7 @@ def reply_prompt(comment: str, username: str, product: dict | None, *, shop: dic
         "rộng thì lấy M nha.'. ngoai_bang 'nang_hon': 'Mẫu này có size đến <bang_den_kg>kg thôi ạ.'; 'nhe_hon': 'Mẫu này "
         "có size từ <bang_tu_kg>kg thôi ạ.'. KHÔNG có dan_them thì không nhắc độ dài, không nhắc chiều cao.\n"
         "can_hoi_can_nang = true: khách mới cho chiều cao, chưa có cân nặng: KHÔNG chọn size theo chiều cao, chỉ hỏi "
-        "cân nặng một câu ngắn (ví dụ 'Mình nặng bao nhiêu kg để shop tư vấn size chuẩn nha?'); needs_review = false. "
+        "cân nặng đúng một câu: 'Mình cho shop xin thêm cân nặng để shop tư vấn chính xác nha.'; needs_review = false. "
         "size_khach_hoi là size khách hỏi mặc được không, so_voi_size_vua so nó với size vừa: 'vua' = 'Mình 50kg mặc M "
         "vừa đẹp nha.'; 'nho_hon' = 'Size S hơi chật với mình, mình mặc M vừa hơn nha.'; 'lon_hon' = 'Mặc L sẽ rộng, "
         "vừa người mình là M nha.'.\n"
@@ -333,6 +336,11 @@ def reply_prompt(comment: str, username: str, product: dict | None, *, shop: dic
         "có thì KHÔNG hứa ngày gửi cụ thể, chỉ nói shop đóng gói gửi sớm nhất có thể (pre-order thì cần vài hôm chuẩn bị), "
         "rồi nói thời gian giao theo SHOP nếu có. Không đáp mỗi thời gian giao mà bỏ qua câu khách hỏi. "
         "needs_review = false.\n"
+        "10d. KHÔNG BAO GIỜ nói freeship, free ship, miễn phí ship, miễn phí vận chuyển, bao ship, ship 0 đồng hay shop "
+        "chịu/hỗ trợ phí ship, kể cả khi khách hỏi hay SHOP từng ghi vậy. Phí ship tùy tài khoản TikTok của mỗi người. "
+        "Khách hỏi phí ship, freeship, mã freeship hay chính sách vận chuyển thì nói đúng ý: 'Phí ship thì tùy tài khoản "
+        "TikTok của mỗi người nha, có tài khoản được TikTok hỗ trợ phí ship, mình bấm đặt hàng là thấy phí ship của mình "
+        "liền.' (hỏi thêm ý khác thì trả lời cả ý đó); intent ASK_SHIPPING, needs_review = false.\n"
         "11. Khách hỏi một mẫu khác PRODUCT: tìm trong MAU_KHAC theo tên, màu hay đặc điểm khách nói. Tìm thấy thì tư vấn nhanh "
         "1 câu bằng dữ kiện ở đó, rồi nói hôm nay shop đang LIVE mẫu PRODUCT; nếu co_trong_buoi_live_hom_nay = false thì nói mẫu "
         "đó shop sẽ LIVE sau. Không tìm thấy mẫu khách nói (ví dụ 'mã 2', 'mẫu lúc nãy') thì nói nhẹ nhàng hôm nay shop đang LIVE "
@@ -591,6 +599,12 @@ class StudioAI:
 
     def shop_save(self, params: dict) -> dict:
         shop = validate_shop(params)
+        problems = shop_free_shipping_problems(shop)
+        if problems:
+            # PM 9 Dec 2026: the shop never promises free shipping; it depends on each viewer's TikTok account.
+            raise StudioError("VALIDATION_ERROR", f"{', '.join(problems)}: không ghi freeship / miễn phí ship. Ghi: "
+                              "'Phí ship thì tùy tài khoản TikTok của mỗi người, có tài khoản được TikTok hỗ trợ "
+                              "phí ship.'", {"field": "policies" if problems[0].startswith("Chính sách") else "qa"})
         self.service.set_setting(SHOP_SETTING_KEY, shop)
         return shop
 

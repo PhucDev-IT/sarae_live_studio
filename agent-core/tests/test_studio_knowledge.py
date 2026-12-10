@@ -218,3 +218,35 @@ def test_tidy_keeps_a_decimal_price_from_the_data():
 @pytest.mark.parametrize("text,values", [("99 cá", {99000}), ("109ca", {109000}), ("Ca này 2 người", set())])
 def test_money_values_reads_the_sellers_word_for_thousand(text, values):
     assert money_values(text) == values
+
+
+# --- free shipping (PM 9 Dec 2026) -------------------------------------------------------------------------------------
+@pytest.mark.parametrize("text", ["Shop freeship toàn quốc nha", "Miễn phí vận chuyển.", "giao hàng miễn phí", "free ship",
+                                  "shop bao ship", "ship 0đ nha", "Shop hỗ trợ phí ship", "shop chịu phí ship luôn"])
+def test_free_shipping_claims_are_found(text):
+    from sarae_agent.studio.knowledge import free_shipping_claim
+    assert free_shipping_claim(text)
+
+
+@pytest.mark.parametrize("text", ["Phí ship thì tùy tài khoản TikTok của mỗi người nha, có tài khoản được TikTok hỗ trợ "
+                                  "phí ship.", "shop báo phí ship khi chốt đơn", "Miền Bắc khoảng hai ngày nhận hàng",
+                                  "size FS mặc vừa", "free size nha"])
+def test_the_tiktok_account_line_and_other_texts_are_no_claim(text):
+    from sarae_agent.studio.knowledge import free_shipping_claim
+    assert free_shipping_claim(text) is None
+
+
+@pytest.mark.parametrize("text, asks", [
+    ("có freeship không shop", True), ("free ship ko", True), ("fs k shop", True), ("phí ship bao nhiêu", True),
+    ("ship bao nhiêu tiền", True), ("có bao ship không", True), ("mã freeship đâu", True),
+    ("chính sách vận chuyển sao", True), ("ship mất phí không", True), ("đơn bao nhiêu thì được freeship", True),
+    ("ship mấy ngày", False), ("bao lâu nhận được hàng", False), ("áo bao nhiêu, freeship ko", False),
+    ("freeship k shop 52kg mặc size gì", False), ("size M còn không", False)])
+def test_shipping_fee_questions(text, asks):
+    from sarae_agent.studio.knowledge import shipping_fee_question
+    assert shipping_fee_question(text) is asks
+
+
+def test_tidy_drops_a_free_shipping_promise():
+    assert tidy_reply("Shop freeship toàn quốc ạ. Giao 2-4 ngày nha.", set()) == (
+        "Giao 2-4 ngày nha.", ["Shop freeship toàn quốc ạ."])

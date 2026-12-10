@@ -31,7 +31,7 @@ from sarae_agent.errors import AgentError
 
 from .models import StudioError
 from .ai import product_brief
-from .knowledge import load_shop, qa_match
+from .knowledge import SHIP_FEE_REPLY, free_shipping_claim, load_shop, qa_match, shipping_fee_question
 from .speech import PriceReader
 from .viewer_name import keep_oi, soft_answer, speakable_name
 from .voice_server import LocalVoiceServer, VOICE_ID
@@ -545,7 +545,13 @@ class ReplyDesk:
             if entry["product_id"]:
                 params["product_id"] = entry["product_id"]
             qa = qa_match(entry["comment"], load_shop(self.service)["qa"])
-            if qa:
+            if qa and free_shipping_claim(qa["answer"]):
+                qa = None             # a free-shipping promise saved before the rule (PM 9 Dec 2026): never said
+            if shipping_fee_question(entry["comment"]):
+                # PM 9 Dec 2026: never free shipping; the fee depends on the viewer's TikTok account. No AI call.
+                result = {"intent": "ASK_SHIPPING", "reply": SHIP_FEE_REPLY, "needs_review": False,
+                          "reason": "Phí ship: tùy tài khoản TikTok", "usage": None}
+            elif qa:
                 # The shop's own ready answer: sent at once, no AI call, no review.
                 result = {"intent": "GENERAL", "reply": qa["answer"], "needs_review": False,
                           "reason": "Q&A của shop: " + ", ".join(qa["keywords"]), "usage": None}
