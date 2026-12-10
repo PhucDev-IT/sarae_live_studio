@@ -1,19 +1,16 @@
 """Size advice computed in code from the viewer's height and weight and the product's size chart.
 
-Weight picks the size; height only adjusts it: a short viewer whose weight is just over the smaller size goes down
-one size (looser on the body but not too long), and a height well outside the size gets one gentle remark
-("dáng suông dài", "dáng lửng"). The AI only says the result: comparing ranges is where models slip.
+The weight is required and picks the size (PM 9 Dec 2026, as in sarae-ai-live-studio): a height alone gets the weight
+asked for, never a size. The height only picks between two sizes when the weight falls between them, and a height well
+outside the size gets one gentle remark ("hơi dài", "hơi lửng"). No size is moved down for a short viewer just over a
+weight mark: a real host never did, and on loose tops and short skirts it only made the fit tight. The AI only says the
+result: comparing ranges is where models slip.
 """
 from __future__ import annotations
 
 import re
 import unicodedata
 
-# Weight just over the smaller size: go down one size when the viewer is shorter than the size's height range.
-DOWN_TOLERANCE_KG = 1.0
-# ...and up to this much when the viewer is at least SHORT_CM shorter: a bigger size would be clearly too long.
-DOWN_TOLERANCE_SHORT_KG = 2.0
-SHORT_CM = 5
 # Only a height at least this far outside the advised size gets a remark; a few cm is not worth saying on air.
 REMARK_CM = 5
 
@@ -88,6 +85,15 @@ def asks_length(text: str) -> bool:
     return bool(_ASKS_LENGTH.search(_fold(text)))
 
 
+_GARMENT_LENGTH = re.compile(r"(?<![^\W\d_])(?:quần|quan|áo|ao|váy|vay|đầm|dam|tay|ống|ong)\s+(?:dài|dai)\s*"
+                             r"(?:bao nhiêu|bao nhieu|bn|bnhieu|mấy|may|nhiêu|nhieu)(?![^\W\d_])")
+
+
+def _asks_garment_length(text: str) -> bool:
+    """'quần dài bn', 'áo dài bao nhiêu': the garment's length in the chart, not whether it runs long on the viewer."""
+    return bool(_GARMENT_LENGTH.search(_fold(text)))
+
+
 def _number(value) -> float | None:
     return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
@@ -149,15 +155,6 @@ def advise(sizes, height: float | None, weight: float | None, *, length_asked: b
     else:
         index = fits[0]
         why = f"{_kg(weight)} thuộc {rows[index]['size']}"
-        low_h = rows[index]["h"][0] if use_height else None
-        if use_height and height < low_h and index > 0:
-            shorter = low_h - height
-            over = weight - rows[index - 1]["w"][1]
-            tolerance = DOWN_TOLERANCE_SHORT_KG if shorter >= SHORT_CM else DOWN_TOLERANCE_KG
-            if over <= tolerance:
-                why = (f"{_kg(weight)} chỉ hơn mốc {rows[index - 1]['size']} {over:g}kg, cao {_cm(height)} thấp hơn "
-                       f"{rows[index]['size']} {shorter:g}cm")
-                index -= 1
     row = rows[index]
     result = {"size": row["size"]}
     if use_height:
@@ -186,8 +183,10 @@ def advice_for(comment: str, history: list[dict] | None, sizes) -> dict | None:
         height = height if height is not None else h
         weight = weight if weight is not None else w
     rows = _rows(sizes)
-    if rows and weight is None and height is not None and not asks_length(comment):
-        # Weight picks the size: from a height alone ('M7 muốn mặc s dc k') the AI once chose L by height. Ask instead.
+    if rows and weight is None and height is not None and not _asks_garment_length(comment):
+        # Weight picks the size: from a height alone ('M7 muốn mặc s dc k') the AI once chose L by height. Ask instead,
+        # also for 'm65 mặc có dài không' (PM 9 Dec 2026: no advice without the weight). A garment's length ('quần dài
+        # bn, em 1m75') is a chart question, not size advice: the AI answers it from the chart.
         return {"can_hoi_can_nang": True, "ly_do": f"chỉ có chiều cao {_cm(height)}, cần cân nặng để tư vấn size"}
     result = advise(sizes, height, weight, length_asked=asks_length(comment))
     wanted = asked_size(comment, rows)
