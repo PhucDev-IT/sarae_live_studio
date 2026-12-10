@@ -13,7 +13,7 @@ set "DESK=%ROOT%desktop"
 set "PY=%CORE%\.venv\Scripts\python.exe"
 rem Du lieu that (san pham, video, phien LIVE) nam trong du an: studio-data\ (khong dua len git).
 if not defined SARAE_STUDIO_DATA_DIR set "SARAE_STUDIO_DATA_DIR=%ROOT%studio-data"
-set "URL=http://127.0.0.1:1420"
+set "URL=http://127.0.0.1:1430"
 set "MODE=%~1"
 if "%MODE%"=="" set "MODE=web"
 
@@ -57,8 +57,8 @@ exit /b 0
 
 rem ---------------------------------------------------------------------------
 :web
-rem Chi 127.0.0.1:1420 la cua Studio (du an khac co the nghe [::1]:1420).
-netstat -ano | findstr /r /c:"127\.0\.0\.1:1420 .*LISTENING" >nul && (
+rem Chi 127.0.0.1:1430 la cua Studio (du an khac co the nghe [::1]:1430).
+netstat -ano | findstr /r /c:"127\.0\.0\.1:1430 .*LISTENING" >nul && (
   echo Studio dang chay roi. Mo %URL%
   start "" "%URL%"
   goto :done

@@ -115,10 +115,10 @@ def test_loopback_session_and_mutations_require_token_and_allowed_origin(local_h
     assert call("GET", "/studio/session")[0] == 403
     assert call("GET", "/studio/session", headers={"X-Studio-Client": "1", "Origin": "https://evil.example"})[0] == 403
     assert call("GET", "/studio/session", headers={"X-Studio-Client": "1", "Host": "evil.example"})[0] == 403
-    status, headers, body = call("GET", "/studio/session", headers={"X-Studio-Client": "1", "Origin": "http://127.0.0.1:1420"})
+    status, headers, body = call("GET", "/studio/session", headers={"X-Studio-Client": "1", "Origin": "http://127.0.0.1:1430"})
     assert status == 200
     assert json.loads(body)["token"] == transport.token
-    assert headers["Access-Control-Allow-Origin"] == "http://127.0.0.1:1420"
+    assert headers["Access-Control-Allow-Origin"] == "http://127.0.0.1:1430"
     assert call("POST", "/studio/rpc", "{}")[0] == 401
     assert call("POST", "/studio/rpc", "{}", {**auth(transport), "Origin": "https://evil.example"})[0] == 403
     assert service.dispatch("studio.products.list", {}) == {"products": []}

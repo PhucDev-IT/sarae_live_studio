@@ -67,7 +67,7 @@ AI_METHODS = {"studio.ai.config": "config", "studio.ai.configure": "configure", 
 # Android Live Studio phones over Studio Link (studio/phone.py); the page polls status, so no studio.changed.
 PHONE_METHODS = {name: name.rsplit(".", 1)[-1] for name in METHODS if name.startswith("studio.phone.")}
 MAX_UPLOAD = 20 * 1024**3
-DEFAULT_ORIGINS = frozenset({"http://127.0.0.1:1420", "http://localhost:1420"})
+DEFAULT_ORIGINS = frozenset({"http://127.0.0.1:1430", "http://localhost:1430"})
 
 
 def error_info(exc: Exception) -> dict:

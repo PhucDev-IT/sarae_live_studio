@@ -30,7 +30,7 @@ if not exist "node_modules" (
   echo [dev] npm install
   call npm install --no-audit --no-fund || goto :fail
 )
-echo [dev] Starting Tauri dev (Vite on http://127.0.0.1:1420)
+echo [dev] Starting Tauri dev (Vite on http://127.0.0.1:1430)
 call npx tauri dev || goto :fail
 popd
 exit /b 0
