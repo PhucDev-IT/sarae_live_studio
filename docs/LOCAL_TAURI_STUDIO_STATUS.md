@@ -66,7 +66,7 @@ Sau đó bấm `start-studio.cmd` hoặc:
 npm --prefix desktop run studio
 ```
 
-Mở <http://127.0.0.1:1420>. Giữ terminal chạy, Ctrl+C để dừng UI và core. Launcher chọn cổng loopback trống cho Python, truyền địa chỉ vào Vite proxy và theo dõi tiến trình cha. Không chạy thêm `backend/` hoặc `web/`.
+Mở <http://127.0.0.1:1430>. Giữ terminal chạy, Ctrl+C để dừng UI và core. Launcher chọn cổng loopback trống cho Python, truyền địa chỉ vào Vite proxy và theo dõi tiến trình cha. Không chạy thêm `backend/` hoặc `web/`.
 
 Để thử với dữ liệu riêng:
 
@@ -117,7 +117,7 @@ Thư viện tự tạo thumbnail JPEG từ khung hình video, ưu tiên khoảng
 
 Kiểm tra tích hợp cuối sau cập nhật timeline: toàn bộ `test_studio*.py` đạt **210 test** (hai cảnh báo deprecation của dependency TikTokLive/websockets).
 - Browser gửi file theo luồng qua core local, giới hạn 20 GB, tiến trình gửi và kiểm tra được hiển thị. Native dùng dialog chọn đường dẫn rồi copy trong core; quá trình copy hiển thị trạng thái chờ. Native request hiện có timeout 120 giây; với video lớn nên kiểm tra thư viện sau timeout trước khi nhập lại.
-- Browser API chỉ bind loopback, kiểm tra Host/Origin và token ngẫu nhiên. Token kết nối không phải tài khoản hay license. Web dev chỉ cho origin `127.0.0.1:1420` và `localhost:1420`.
+- Browser API chỉ bind loopback, kiểm tra Host/Origin và token ngẫu nhiên. Token kết nối không phải tài khoản hay license. Web dev chỉ cho origin `127.0.0.1:1430` và `localhost:1430`.
 
 ### Đồng bộ sản phẩm TikTok
 
