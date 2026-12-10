@@ -459,7 +459,7 @@ def save_qa(studio, *entries):
 
 
 def test_shop_qa_answers_at_once_without_the_ai(studio):
-    save_qa(studio, (["kiểm hàng"], "Dạ bạn được kiểm hàng trước khi nhận ạ."), (["ship"], "Freeship đơn từ 99k ạ."))
+    save_qa(studio, (["kiểm hàng"], "Dạ bạn được kiểm hàng trước khi nhận ạ."), (["ship"], "Giao 2-4 ngày ạ."))
     ai = FakeAI()
     desk = desk_for(studio, ai=ai, auto_voice=True)
     desk.ingest(comment("kiem hang duoc ko shop"), simulated=False)
@@ -469,6 +469,29 @@ def test_shop_qa_answers_at_once_without_the_ai(studio):
     assert entry["reason"] == "Q&A của shop: kiểm hàng" and entry["auto"] == ["voice"] and ai.calls == []
     # Two entries match: the AI answers, with both as knowledge.
     desk.ingest(comment("ship có kiểm hàng không", msg_id="m2", username="b"), simulated=False)
+    desk.answer(desk._entry(desk._queue.popleft()))
+    assert len(ai.calls) == 1
+
+
+@pytest.mark.parametrize("text", ["có freeship không shop", "fs k shop", "phí ship bao nhiêu", "mã freeship đâu",
+                                  "đơn bao nhiêu thì được freeship", "ship mất phí không"])
+def test_a_shipping_fee_question_gets_the_tiktok_account_line_at_once(studio, text):
+    """PM 9 Dec 2026: never free shipping; the fee depends on each viewer's TikTok account. A shop Q&A promising free
+    shipping (saved before the rule) is never said."""
+    from sarae_agent.studio.knowledge import SETTING_KEY, SHIP_FEE_REPLY
+    studio.set_setting(SETTING_KEY, {"policies": {}, "qa": [{"keywords": ["freeship"], "answer": "Freeship đơn từ 99k ạ."}]})
+    ai = FakeAI()
+    desk = desk_for(studio, ai=ai, auto_voice=True)
+    desk.ingest(comment(text), simulated=False)
+    desk.answer(desk._entry(desk._queue.popleft()))
+    entry = desk.status()["entries"][0]
+    assert entry["stage"] == "ready" and entry["reply"] == SHIP_FEE_REPLY and ai.calls == []
+
+
+def test_a_delivery_time_question_is_not_the_fee_line(studio):
+    ai = FakeAI()
+    desk = desk_for(studio, ai=ai)
+    desk.ingest(comment("ship mấy ngày shop"), simulated=False)
     desk.answer(desk._entry(desk._queue.popleft()))
     assert len(ai.calls) == 1
 

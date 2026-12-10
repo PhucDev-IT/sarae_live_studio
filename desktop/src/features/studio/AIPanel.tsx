@@ -139,7 +139,7 @@ export function AIPanel({ products, disabled, visible, onNotice }: Props) {
 
 const MAX_POLICY = 600, MAX_QA = 60, MAX_ANSWER = 300, MAX_KEYWORDS = 6, MAX_KEYWORD = 40
 const policyFields: { key: keyof ShopPolicies; label: string; placeholder: string }[] = [
-  { key: 'shipping', label: 'Giao hàng, phí ship', placeholder: 'Freeship đơn từ 99k, giao 2–4 ngày. Nội thành Hà Nội, TP.HCM nhận trong 1–2 ngày.' },
+  { key: 'shipping', label: 'Giao hàng, phí ship', placeholder: 'Phí ship thì tùy tài khoản TikTok của mỗi người, có tài khoản được TikTok hỗ trợ phí ship. Giao 2–4 ngày.' },
   { key: 'returns', label: 'Đổi trả', placeholder: 'Đổi size, đổi mẫu trong 7 ngày nếu còn tem mác. Hàng lỗi shop đổi mới và chịu phí ship.' },
   { key: 'inspection', label: 'Kiểm hàng khi nhận', placeholder: 'Bạn được mở hộp kiểm hàng trước khi thanh toán, không vừa ý thì trả lại shipper.' },
   { key: 'payment', label: 'Thanh toán', placeholder: 'Thanh toán khi nhận hàng (COD) hoặc qua ví, thẻ ngân hàng trên TikTok Shop.' },

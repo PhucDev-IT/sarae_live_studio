@@ -4,8 +4,8 @@
 - qa: the shop's ready answers. A short comment that matches exactly ONE entry by its keywords is answered at once with
   the shop's text (no AI call, no wait); every entry also reaches the AI as knowledge for longer comments.
 - tidy_reply: viewers do not wait for a reviewer, so a reply is never held for one bad sentence. A sentence that quotes
-  a price the data does not have, or promises "shop sẽ kiểm tra / phản hồi", is dropped and the rest goes out. Only a
-  reply with nothing left goes to the operator.
+  a price the data does not have, promises "shop sẽ kiểm tra / phản hồi", or promises free shipping (PM 9 Dec 2026), is
+  dropped and the rest goes out. Only a reply with nothing left goes to the operator.
 """
 from __future__ import annotations
 
@@ -86,8 +86,11 @@ def qa_match(text: str, qa: list[dict]) -> dict | None:
 
 
 def shop_prompt_context(shop: dict) -> dict | None:
-    policies = {POLICY_LABELS[field]: value for field, value in shop["policies"].items() if value}
-    qa = [{"tu_khoa": item["keywords"], "tra_loi": item["answer"]} for item in shop["qa"]]
+    # A free-shipping promise saved before the rule (PM 9 Dec 2026) is never given to the AI as a fact.
+    policies = {POLICY_LABELS[field]: kept for field, value in shop["policies"].items()
+                if value and (kept := without_free_shipping(value))}
+    qa = [{"tu_khoa": item["keywords"], "tra_loi": item["answer"]} for item in shop["qa"]
+          if not free_shipping_claim(item["answer"])]
     if not policies and not qa:
         return None
     return {"chinh_sach": policies or None, "hoi_dap": qa or None}
@@ -152,15 +155,86 @@ def allowed_money(*sources) -> set[int]:
 
 
 def tidy_reply(reply: str, allowed: set[int]) -> tuple[str, list[str]]:
-    """Drop the sentences that quote an unknown price or promise to check back; keep the rest."""
+    """Drop the sentences that quote an unknown price, promise to check back or promise free shipping; keep the rest."""
     if not reply:
         return reply, []
     kept, dropped = [], []
     for sentence in re.split(r"(?<=[.!?…])\s+", reply):
         if not sentence.strip():
             continue
-        if FILLER.search(fold(sentence)) or money_values(sentence) - allowed:
+        if FILLER.search(fold(sentence)) or money_values(sentence) - allowed or free_shipping_claim(sentence):
             dropped.append(sentence)
         else:
             kept.append(sentence)
     return " ".join(kept).strip(), dropped
+
+
+# --- free shipping (PM 9 Dec 2026, the same rule as sarae-ai-live-studio) ----------------------------------------------
+# The shop never says shipping is free: whether a viewer gets support depends on their own TikTok account. The one way
+# to talk about the fee is SHIP_FEE_REPLY. Claims are matched on fold()ed text, so "0đ" reads "0d".
+_FREE_CLAIM = re.compile(
+    r"\bfree ?ship|\bship free\b|(?<!size )\bfs\b(?! size)"
+    r"|\bmien (?:phi )?(?:(?:tien|phi) )?(?:ship|van chuyen|giao(?: hang)?|chuyen phat)\b"
+    r"|\b(?:ship|van chuyen|giao(?: hang)?) (?:la |cung |hoan toan |duoc )?(?:mien phi|free)\b"
+    r"|\b(?:ship|van chuyen|giao hang) (?:la |chi |bang |co )?(?:0|khong) ?(?:dong|d|k|nghin|ngan)\b"
+    r"|\b0 ?(?:dong|d|k) (?:(?:tien|phi) )?ship\b"
+    r"|\b(?:chiu|ganh) (?:luon |het |gium |giup |ho )?(?:(?:tien|phi) )?(?:ship|van chuyen|giao hang)\b")
+# "bao ship" only with its accent: without it "bao" is also "báo" ("shop báo phí ship").
+_BAO_SHIP = re.compile(r"\bbao\s+(?:luôn\s+|hết\s+|trọn\s+)?(?:(?:tiền|phí)\s+)?(?:ship|vận\s+chuyển|giao\s+hàng)\b")
+# "hỗ trợ phí ship" is the shop's promise unless TikTok or the viewer's account gives it.
+_SUPPORT = re.compile(r"\bho tro (?:(?:mot )?phan |them |luon )?(?:(?:tien|phi) )?(?:ship|van chuyen|giao hang)\b")
+_BY_TIKTOK = re.compile(r"\b(?:tiktok|tik tok|tai khoan)(?: (?:se|co|cung|duoc|the))*$")
+SHIP_FEE_REPLY = ("Phí ship thì tùy tài khoản TikTok của mỗi người nha, có tài khoản được TikTok hỗ trợ phí ship, "
+                  "mình bấm đặt hàng là thấy phí ship của mình liền.")
+
+
+def free_shipping_claim(text: str) -> str | None:
+    """The words that promise free shipping in ``text``, or None. 'Tùy tài khoản TikTok' wording is not a claim."""
+    folded = fold(text)
+    match = _FREE_CLAIM.search(folded)
+    if match:
+        return match.group(0)
+    for match in _SUPPORT.finditer(folded):
+        if not _BY_TIKTOK.search(folded[:match.start()].strip()):
+            return match.group(0)
+    match = _BAO_SHIP.search(unicodedata.normalize("NFC", str(text)).casefold())
+    return match.group(0) if match else None
+
+
+def without_free_shipping(text: str) -> str:
+    """The shop's text with every sentence that promises free shipping left out (what the AI may be told)."""
+    sentences = re.split(r"(?<=[.!?…;\n])\s+", text or "")
+    return " ".join(s for s in sentences if s.strip() and not free_shipping_claim(s)).strip()
+
+
+def shop_free_shipping_problems(shop: dict) -> list[str]:
+    """Where a saved shop promises free shipping: refused on save, with the wording to use instead."""
+    where = [f"Chính sách {POLICY_LABELS[field]}" for field, value in shop["policies"].items()
+             if value and free_shipping_claim(value)]
+    where += [f"Câu Q&A {index + 1}" for index, item in enumerate(shop["qa"]) if free_shipping_claim(item["answer"])]
+    return where
+
+
+_SHIP_TAIL = r"(?: (?:la|het|thi|vay|v|tinh|mat|ra|sao))*(?: (?:bao nhieu|bn|bnh|bnhieu)(?: tien)?)?"
+_FEE_Q = re.compile(
+    r"\b(?:(?:co )?(?:ma|code|voucher) )?"
+    r"(?:free ?ship|fre ?ship|fs|frs|bao ship|mien ship|mien phi (?:ship|van chuyen|giao hang|giao)"
+    r"|(?:phi|tien|cuoc) (?:ship|van chuyen|giao hang|giao|vc)|chinh sach (?:ship|van chuyen|giao hang|giao))"
+    + _SHIP_TAIL + r"\b"
+    r"|\bship (?:het |la |mat )?(?:bao nhieu|bn|bnh|bnhieu)(?: tien)?\b(?! (?:ngay|hom|tieng|lau))"
+    r"|\bship (?:co )?(?:mat|ton|tinh|lay|thu) (?:phi|tien)\b")
+_ORDER_SIZE = re.compile(r"\b(?:don|mua) (?:tu |tren )?(?:bao nhieu|bn|bnh|bnhieu|may k|may tram)(?: (?:k|tien))?"
+                         r"(?: (?:thi|moi))*(?: (?:duoc|dc))?\b")
+_DELIVERY_Q = re.compile(r"\b(?:may ngay|bao nhieu ngay|bn ngay|may hom|bao lau|lau (?:khong|ko|k|hong|qua)|nao co"
+                         r"|bao gio|khi nao (?:nhan|toi|den|giao|co)|nhan (?:duoc|dc) hang|nhanh (?:khong|ko|k|hong))\b")
+# Left once the fee words are gone: another question in the same comment, so the AI answers the whole of it.
+_OTHER_Q = re.compile(r"\b(?:bao nhieu|bn|bnh|bnhieu|gia|size|sz|mau|con hang|het hang|chat|vai|kg|can|cao|doi|tra"
+                      r"|kiem|cod)\b|\d")
+
+
+def shipping_fee_question(text: str) -> bool:
+    """A short comment that asks about the shipping fee, free shipping or the shipping policy, and nothing else."""
+    words = fold(text)
+    if not words or len(words.split()) > QA_MAX_WORDS or not _FEE_Q.search(words) or _DELIVERY_Q.search(words):
+        return False
+    return not _OTHER_Q.search(_ORDER_SIZE.sub(" ", _FEE_Q.sub(" ", words)))
