@@ -214,6 +214,30 @@ class AdminCustomerTests(unittest.TestCase):
         self.assertEqual(self.client.patch("/admin/api/customers/none%40x.vn", headers=HEADERS,
                                            json={"enabled": True}).status_code, 422)
 
+    def test_offline_limit_on_create_and_update(self):
+        url = "/admin/api/customers/g%40shop.vn"
+        self.assertEqual(self.client.post("/admin/api/customers", headers=HEADERS, json={"email": "g@shop.vn"}).status_code, 200)
+        c = self.customer("g@shop.vn")
+        self.assertEqual((c["offline_grace_hours"], c["offline_text"]), (72, "3 ngày"))   # today's behaviour
+        self.client.post("/admin/api/customers", headers=HEADERS, json={"email": "h@shop.vn", "offline_grace_hours": 336})
+        self.assertEqual(self.customer("h@shop.vn")["offline_grace_hours"], 336)
+        self.client.post("/admin/api/customers", headers=HEADERS, json={"email": "i@shop.vn", "offline_grace_hours": None})
+        self.assertEqual(self.customer("i@shop.vn")["offline_text"], "đến ngày hết hạn")
+        self.assertEqual(self.client.patch(url, headers=HEADERS, json={"offline_grace_hours": 720}).status_code, 200)
+        self.assertEqual(self.customer("g@shop.vn")["offline_grace_hours"], 720)
+        self.assertEqual(self.client.patch(url, headers=HEADERS, json={"offline_grace_hours": None}).status_code, 200)
+        self.assertIsNone(self.customer("g@shop.vn")["offline_grace_hours"])
+        for bad in (0, 12, 9000, "72", True, 72.5):
+            r = self.client.patch(url, headers=HEADERS, json={"offline_grace_hours": bad, "max_devices": 5})
+            self.assertEqual(r.status_code, 422, bad)
+            self.assertIn("offline", r.json()["detail"])
+        c = self.customer("g@shop.vn")
+        self.assertEqual((c["offline_grace_hours"], c["max_devices"]), (None, 1))   # a refused change saves nothing
+        self.assertEqual(self.client.post("/admin/api/customers", headers=HEADERS,
+                                          json={"email": "j@shop.vn", "offline_grace_hours": 1}).status_code, 422)
+        self.assertNotIn("j@shop.vn", [c["email"] for c in self.client.get("/admin/api/customers", headers=HEADERS).json()["customers"]])
+        self.assertIn('id="cgrace"', self.client.get("/").text)
+
     def test_new_key_devices_and_revoke(self):
         from app import gateway_main
         self.client.post("/admin/api/customers", headers=HEADERS, json={"email": "b@shop.vn"})
