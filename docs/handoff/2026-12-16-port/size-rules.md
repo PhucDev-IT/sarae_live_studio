@@ -6,7 +6,7 @@ desktop FactsEditor.tsx / productInformation.ts / services/studio.ts).
 
 ## Status
 
-Step: analysis done, writing code (nothing committed yet besides this note).
+Step 1 (sizing.py + its tests) committed. Next: step 2 (models.py, ai.py).
 
 | Source commit | What | Status |
 |---|---|---|
@@ -31,10 +31,31 @@ Step: analysis done, writing code (nothing committed yet besides this note).
 2. Target prompt forbade wear advice ("không khuyên xắn gấu hay cách mặc"): source gives a kind way out (2619446).
 3. Target used any earlier weight for any size-ish comment (SIZE_TALK); now only for own-fit questions (b576feb).
 4. Height + length question with no weight: target only asked the weight; now answers the length from the chart, then asks.
+5. Asked-size answers: target's 'Size S hơi chật với mình, mình mặc M vừa hơn nha.' / 'Mặc L sẽ rộng, vừa người mình
+   là M nha.' / 'Mình 50kg mặc M vừa đẹp nha.' -> source's 'Mình 53kg mặc size M nha. Size S thì sẽ chật hơn đó.' and,
+   for a fit question on the size that fits ('Sai L rộng ko', 'có bị rộng không'), 'Mình 58kg mặc size L là vừa nha.'
+   (owner 14 Dec: "vừa", nothing more). These lines come from source 7e85f5f (listed for the reply-rules branch), but
+   they are size answers, so they live in sizing's cau_mau here.
+6. A weight in two overlapping sizes whose heights differ, with no height: target offered both; now asks the height
+   (source sizing.assess clarifiers). A weight in a gap of the chart still offers both (thích ôm / thích rộng).
+7. "C lùi ra e xem có dài k" with an earlier weight and no length answer possible: no size advice (the AI's rule 6c
+   handles the request to move), as in the source.
+
+Kept from the target (not a rule change, only wording): out-of-chart weight 'Mẫu này có size đến 65kg thôi ạ.'; a
+weight in a gap 'Mình 47.8kg mặc S hoặc M đều được, thích rộng thì lấy M nha.'.
+
+Not ported: the source's trousers-length column answers (pants_length_cm / length_cm: "size S quần dài 98 phân",
+"cần dài hơn thì có size M quần dài 100 phân"): this app's chart has no length column; lengths stay in the row note and
+the AI answers "quần dài bn" from the chart (rule 7). The source's "nằm giữa size S từ 40 đến 47,5 cân với ..." gap
+wording and NAMELESS_CALLS openings (the AI adds the name here).
 
 ## Tests so far
 
-Baseline (dev, before changes): running.
+Baseline (dev 7f17c26): agent-core 904 tests; with the half-done sizing.py only the old sizing tests that expected a
+length remark unasked failed.
+Step 1: tests/test_studio_sizing.py updated (length only when asked, cau_mau) and +71 ported cases (kg53, fit
+questions, length way out by garment, height-only length, follow-ups, move request, waist / bust / size_by):
+129 passed; test_studio_ai.py 48 passed.
 
 ## Next steps
 
