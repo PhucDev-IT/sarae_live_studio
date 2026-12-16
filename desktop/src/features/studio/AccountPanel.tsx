@@ -1,8 +1,9 @@
 import { useState, type FormEvent } from 'react'
-import { AlertTriangle, KeyRound, Layers3, LogOut, RefreshCw, ShieldAlert, ShieldCheck, X } from 'lucide-react'
+import { AlertTriangle, KeyRound, Layers3, LogOut, RefreshCw, ShieldAlert, ShieldCheck, WifiOff, X } from 'lucide-react'
 import { studioClient, type AccountStatus } from '../../services/studio'
 import { ErrorNotice, Modal, errorMessage } from './ui'
 import { APP_VERSION } from '../../app/version'
+import { isConnectionLock, offlineLimitLabel, offlineUntil } from './accountLock'
 
 const activationErrors: Record<string, string> = {
   ACTIVATION_KEY_INVALID: 'Mã kích hoạt không đúng. Kiểm tra lại mã Sarae đã gửi cho bạn (dạng SARAE-ACT-…).',
@@ -40,12 +41,17 @@ const stateLabels: Record<AccountStatus['state'], string> = {
   active: 'Đang hoạt động', offline: 'Mất kết nối server', locked: 'Đang khóa', unactivated: 'Chưa kích hoạt',
 }
 
-/** Full-screen gate while this machine is not activated or its license is locked (and no LIVE is playing). */
+/** Full-screen gate while this machine is not activated or its license is locked (and no LIVE is playing).
+ * A lock that is only a connection problem (offline limit passed, license never checked) says so: the Core keeps
+ * retrying and the app reopens by itself, so the key form stays behind a link instead of looking required. */
 export function ActivationScreen({ account, onChange }: { account: AccountStatus; onChange: (status: AccountStatus) => void }) {
   const [key, setKey] = useState('')
   const [busy, setBusy] = useState<'' | 'activate' | 'check' | 'forget'>('')
   const [error, setError] = useState('')
+  const [showKeyForm, setShowKeyForm] = useState(false)
   const locked = account.state === 'locked' && account.activated
+  const connection = isConnectionLock(account)
+  const keyForm = !connection || showKeyForm
   const run = async (kind: 'activate' | 'check' | 'forget', operation: () => Promise<AccountStatus>) => {
     setBusy(kind)
     setError('')
@@ -69,7 +75,16 @@ export function ActivationScreen({ account, onChange }: { account: AccountStatus
   return <div className="studio-activation">
     <section className="studio-activation-card studio-card" aria-labelledby="studio-activation-title">
       <div className="studio-brand"><div className="studio-brand-mark"><Layers3 size={25} strokeWidth={1.7} /></div><div><strong>Sarae</strong><span>LIVE STUDIO</span></div></div>
-      {locked ? <>
+      {connection ? <>
+        <h1 id="studio-activation-title"><WifiOff size={22} />Chưa kết nối được server Sarae</h1>
+        <p className="studio-muted">{account.message ?? 'Studio cần kết nối server Sarae để kiểm tra license.'}</p>
+        <p className="studio-activation-meta">Máy này vẫn đã kích hoạt{account.email ? <> cho <strong>{account.email}</strong></> : ''}. Studio đang tự thử kết nối lại{account.last_attempt_at ? ` (lần thử gần nhất ${formatDateTime(account.last_attempt_at)})` : ''}.</p>
+        <div className="studio-activation-actions">
+          <button className="studio-button primary" disabled={!!busy} onClick={() => void run('check', studioClient.accountCheck)}><RefreshCw size={16} className={busy === 'check' ? 'studio-spin' : ''} />{busy === 'check' ? 'Đang kiểm tra…' : 'Kiểm tra lại'}</button>
+        </div>
+        {showKeyForm ? <p className="studio-muted studio-activation-hint">Chỉ cần mã mới khi Sarae gửi cho bạn (ví dụ máy đã bị gỡ khỏi tài khoản). Mất mạng thì không cần mã mới.</p>
+          : <button type="button" className="studio-activation-link" onClick={() => setShowKeyForm(true)}>Nhập mã kích hoạt mới</button>}
+      </> : locked ? <>
         <h1 id="studio-activation-title"><ShieldAlert size={22} />Studio đang bị khóa</h1>
         <p className="studio-muted">{account.message ?? 'License của máy này chưa hợp lệ.'}</p>
         {account.email && <p className="studio-activation-meta">Tài khoản <strong>{account.email}</strong>{account.expires_at ? ` · hết hạn ${formatDate(account.expires_at)}` : ''}</p>}
@@ -83,10 +98,11 @@ export function ActivationScreen({ account, onChange }: { account: AccountStatus
         <p className="studio-muted">Dán mã kích hoạt Sarae đã gửi cho bạn. Mỗi mã chỉ dùng được một lần, cho một máy.</p>
         {account.reason && account.message && <ErrorNotice message={account.message} />}
       </>}
-      <form className="studio-activation-form" onSubmit={submit}>
-        <label className="studio-field">Mã kích hoạt<input value={key} autoFocus={!locked} autoComplete="off" spellCheck={false} placeholder="SARAE-ACT-…" maxLength={200} disabled={!!busy} onChange={event => setKey(event.target.value)} /></label>
+      {keyForm && <form className="studio-activation-form" onSubmit={submit}>
+        <label className="studio-field">Mã kích hoạt<input value={key} autoFocus={!locked || showKeyForm} autoComplete="off" spellCheck={false} placeholder="SARAE-ACT-…" maxLength={200} disabled={!!busy} onChange={event => setKey(event.target.value)} /></label>
         <button className={`studio-button${locked ? '' : ' primary'}`} type="submit" disabled={!!busy || !key.trim()}><KeyRound size={16} />{busy === 'activate' ? 'Đang kích hoạt…' : 'Kích hoạt'}</button>
-      </form>
+      </form>}
+      {connection && showKeyForm && <div className="studio-activation-actions"><button className="studio-button danger" disabled={!!busy} onClick={() => void run('forget', studioClient.accountDeactivate)}><LogOut size={16} />Gỡ kích hoạt máy này</button></div>}
       {error && <ErrorNotice message={error} />}
       <p className="studio-activation-server">Tên máy: {account.device_name} · {serverKind(account.server_url).local ? 'Server local' : 'Server mạng'}: <code>{account.server_url}</code> · v{APP_VERSION}</p>
     </section>
@@ -117,7 +133,8 @@ export function ServerBadge({ account }: { account: AccountStatus | null }) {
   }
   const { local, host } = serverKind(account.server_url)
   const tone = account.state === 'active' ? 'ok' : account.state === 'offline' ? 'warn' : 'error'
-  const until = account.state === 'offline' && account.grace_until ? ` Vẫn dùng được tới ${formatDateTime(account.grace_until)}.` : ''
+  const offlineEnd = offlineUntil(account)
+  const until = offlineEnd ? ` Vẫn dùng được tới ${formatDateTime(offlineEnd)}.` : ''
   const title = `${local ? 'Server trên máy này' : 'Server qua mạng (Cloudflare)'}: ${account.server_url} · ${serverStates[account.state]}.${until}`
   return <span className={`studio-server-badge ${tone}`} role="status" title={title}><span aria-hidden="true" />{local ? 'Server local' : 'Server mạng'} · {host}{account.state === 'active' ? '' : ` · ${serverStates[account.state]}`}</span>
 }
@@ -151,8 +168,9 @@ export function AccountCard({ account, onChange, onClose, onNotice }: { account:
       <div><dt>Hết hạn</dt><dd>{formatDate(account.expires_at)}</dd></div>
       <div><dt>Tên máy</dt><dd>{account.device_name}</dd></div>
       <div><dt>Kiểm tra gần nhất</dt><dd>{formatDateTime(account.checked_at)}</dd></div>
+      {offlineLimitLabel(account.grace_hours) && <div><dt>Dùng offline tối đa</dt><dd>{offlineLimitLabel(account.grace_hours)}</dd></div>}
     </dl> : <p className="studio-muted">Máy này chưa kích hoạt.</p>}
-    {account.state === 'offline' && account.grace_until && <p className="studio-version-warning">Chưa kết nối được server Sarae. Studio vẫn dùng được đến {formatDateTime(account.grace_until)}.</p>}
+    {account.state === 'offline' && <p className="studio-version-warning">Chưa kết nối được server Sarae. {offlineUntil(account) ? `Studio vẫn dùng được đến ${formatDateTime(offlineUntil(account))}.` : 'Studio vẫn dùng được bình thường.'}</p>}
     {!account.licensed && account.message && <p className="studio-version-warning">{account.message}</p>}
     {error && <ErrorNotice message={error} />}
     <div className="studio-account-actions">
