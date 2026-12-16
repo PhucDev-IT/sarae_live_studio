@@ -5,6 +5,8 @@
 //   disabled        chat turned off                        notice       "too fast" toast instead of sending
 //   enter_noop      Enter does nothing (only Send works)   keep_text    Enter sends but the box keeps the text
 //   no_echo         sent messages never appear in the list
+//   suggest_panel   the console since 14 Dec 2026: an always-visible "Đề xuất" panel whose class holds "suggestion",
+//                   and the @ popup (a div, no listbox role) shows up a moment after typing
 (function () {
   const F = window.CHAT_FLAGS || {};
   const viewers = [
@@ -87,8 +89,15 @@
     document.body.appendChild(off);
   }
 
-  const popup = document.createElement("ul");
-  popup.setAttribute("role", "listbox");
+  if (F.suggest_panel) {
+    const panel = document.createElement("div");
+    panel.className = "index-module__suggestionContainer--riZcC";
+    panel.innerHTML = "<ul><li>Nhận đề xuất theo thời gian thực trong buổi LIVE.</li></ul>";
+    document.body.insertBefore(panel, document.body.firstChild);
+  }
+  const popup = document.createElement(F.suggest_panel ? "div" : "ul");
+  if (F.suggest_panel) popup.className = "arco-trigger-popup suggest-list";
+  else popup.setAttribute("role", "listbox");
   popup.style.display = "none";
   document.body.appendChild(popup);
 
@@ -98,8 +107,9 @@
     if (F.no_mention || !m) { popup.style.display = "none"; return; }
     const hits = viewers.filter((v) => v.user.startsWith(m[1]));
     hits.forEach((v) => {
-      const li = document.createElement("li");
-      li.setAttribute("role", "option");
+      const li = document.createElement(F.suggest_panel ? "div" : "li");
+      if (F.suggest_panel) li.className = "suggest-item";
+      else li.setAttribute("role", "option");
       li.textContent = v.nick + " @" + v.user;
       li.addEventListener("click", () => {
         box.value = box.value.replace(/@([\w.]+)$/, "@" + v.user + " ");
@@ -109,7 +119,8 @@
       });
       popup.appendChild(li);
     });
-    popup.style.display = hits.length ? "block" : "none";
+    const show = () => { popup.style.display = hits.length ? "block" : "none"; };
+    if (F.suggest_panel) { popup.style.display = "none"; setTimeout(show, 600); } else show();
   }
 
   function submit(box, clear) {
