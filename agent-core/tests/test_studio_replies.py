@@ -619,3 +619,34 @@ def test_the_desk_passes_the_smart_size_switch(studio):
     desk.ingest(comment("m55 52kg mặc size nào", msg_id="m2"), simulated=False)
     desk.answer(desk._entry(desk._queue.popleft()))
     assert ai.context[-1]["smart_size"] is False
+
+
+# --- names and openings (ported from sarae-ai-live-studio b576feb / cf4bb87, lives 11 and 14 Dec 2026) ----------------
+
+def test_an_answer_that_names_the_viewer_gets_no_second_call(studio):
+    # live 11 Dec 2026: "Phương Nguyễn ơi, Phương Nguyễn cho em xin ..."
+    speaker = FakeVoice()
+    ai = FakeAI(answer={"intent": "ASK_SIZE", "reply": "Phương cho shop xin thêm cân nặng để shop tư vấn nha.",
+                        "needs_review": False, "reason": "", "usage": None})
+    desk = desk_for(studio, ai=ai, speaker=speaker)
+    for n in range(6):                       # whichever way keep_oi turns, the name is said once
+        desk.ingest(comment("mặc size gì", username=f"p{n}", msg_id=f"p{n}", nickname="Phương"), simulated=False)
+        desk.answer(desk._entry(desk._queue.popleft()))
+        desk._speak(desk._entries[0], desk._entries[0]["reply"])
+    for call in speaker.calls:
+        assert call["intro"] is None and call["text"].count("Phương") == 1, call
+
+
+def test_not_every_spoken_answer_opens_on_da(studio):
+    # owner, live 14 Dec 2026: right after an answer that opened on "Dạ", the next one goes straight to the answer
+    speaker = FakeVoice()
+    ai = FakeAI(answer={"intent": "ASK_COLOR", "reply": "Dạ, mẫu này shop còn màu đen với trắng nha.",
+                        "needs_review": False, "reason": "", "usage": None})
+    desk = desk_for(studio, ai=ai, speaker=speaker)
+    for n in range(2):                       # nicknames that are not called: no name to soften the line with
+        desk.ingest(comment("còn màu gì", username=f"v{n}", msg_id=f"v{n}", nickname="thống lĩnh loài bò"),
+                    simulated=False)
+        desk.answer(desk._entry(desk._queue.popleft()))
+        desk._speak(desk._entries[0], desk._entries[0]["reply"])
+    assert [c["text"] for c in speaker.calls] == ["Dạ, mẫu này shop còn màu đen với trắng nha.",
+                                                  "Mẫu này shop còn màu đen với trắng nha."]

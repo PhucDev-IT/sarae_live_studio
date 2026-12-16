@@ -33,7 +33,7 @@ from .models import StudioError
 from .ai import product_brief
 from .knowledge import SHIP_FEE_REPLY, free_shipping_claim, load_shop, qa_match, shipping_fee_question
 from .speech import PriceReader
-from .viewer_name import keep_oi, soft_answer, speakable_name
+from .viewer_name import keep_oi, names_viewer, soft_answer, speakable_name, vary_da
 from .voice_server import LocalVoiceServer, VOICE_ID
 
 log = logging.getLogger(__name__)
@@ -305,6 +305,7 @@ class ReplyDesk:
         # The voice says "109 ca", never "nghìn"; the TikTok comment keeps "109k".
         self._prices = PriceReader()
         self._calls: deque[bool] = deque(maxlen=3)      # recent spoken answers: True when it opened on "Tên ơi,"
+        self._said: deque[str] = deque(maxlen=2)        # the last answers as spoken, so "Dạ," does not open each one
         self._closed = False
         self._comment_busy = False
         self.stats = {"received": 0, "ignored": 0, "skipped": 0, "answered": 0, "spoken": 0, "commented": 0,
@@ -631,14 +632,20 @@ class ReplyDesk:
         # "Tên ơi," is its own cached clip, so the answer body is reused for everyone. About half the answers say the
         # name inside the line instead ("Dạ, ... Phúc ạ", viewer_name.py): a lone "Nguyễn Phúc ơi," was read shouted.
         intro = None
-        if name:
-            with self._lock:
-                oi = keep_oi(text, list(self._calls))
+        with self._lock:
+            recent = list(self._said)
+            # A body that already names the viewer gets no "Tên ơi," clip: "Phương ơi, Phương cho em xin ..." (11 Dec)
+            oi = bool(name) and keep_oi(text, list(self._calls)) and not names_viewer(text, name)
+            if name:
                 self._calls.append(oi)
-            if oi:
-                intro = f"{name} ơi,"
-            else:
-                text = soft_answer(text, name)
+        if oi:
+            intro = f"{name} ơi,"
+        elif name:
+            text = soft_answer(text, name, recent)
+        else:
+            text = vary_da(text, recent)      # owner, 14 Dec 2026: not every answer opens on "Dạ,"
+        with self._lock:
+            self._said.append(f"{intro} {text}" if intro else text)
         try:
             voice = settings["voice"]
             options = {}
