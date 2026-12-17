@@ -274,3 +274,46 @@ def test_seller_console_long_answer_is_cut_to_the_100_character_box_and_keeps_th
     assert result["status"] == "CONFIRMED" and result["mode"] == "DIRECT_REPLY", result
     assert sent(page) == ["@Lan " + first]
     assert any(s["step"] == "SHORTENED" for s in result["steps"])
+
+
+# --- the LIVE Console since 14 Dec 2026: no arco list, an always-visible "Đề xuất" panel -------------------------
+def test_console_of_14_dec_finds_the_comments_in_the_scrolling_area(open_console):
+    page = open_console("seller_console_1214")
+    page.goto((FIXTURES / "seller_console_1214.html").as_uri() + "?rows=1")
+    s = sender()
+    groups = s.probe(page)["groups"]
+    assert groups["chat_list"]["visible"] == 1 and "overflow-y" in groups["chat_list"]["selector"]
+    assert groups["message_row"]["visible"] == 2  # the "just joined" row is not a comment
+    assert groups["mention_list"]["visible"] == 0  # the "Đề xuất" panel is not the @ popup
+
+
+def test_console_of_14_dec_still_replies_to_the_viewer_row_and_confirms(open_console):
+    """Live 14-15 Dec 2026: TikTok dropped the arco list around the comments; no reply was tagged or confirmed."""
+    page = open_console("seller_console_1214")
+    page.goto((FIXTURES / "seller_console_1214.html").as_uri() + "?rows=1")
+    result = sender().send(page, request(), ACCOUNT)
+    assert result["status"] == "CONFIRMED" and result["mode"] == "DIRECT_REPLY", result
+    assert sent(page) == ["@lan.nguyen " + TEXT] and page.evaluate("window.FORBIDDEN") == []
+    assert any(s["step"] == "REPLY_SELECTED" and s.get("detail") == "@lan.nguyen" for s in result["steps"])
+    assert page.locator(".product-search textarea").input_value() == ""
+
+
+def test_suggestion_panel_is_never_taken_for_the_mention_popup(open_console):
+    """The Console's "Đề xuất" panel (class "...suggestionContainer...") is always visible: the @ popup that shows a
+    moment later is the one with the viewer in it."""
+    page = open_console("mention_1214")
+    result = sender().send(page, request(), ACCOUNT)
+    assert result["status"] == "CONFIRMED" and result["mode"] == "MENTION", result
+    assert sent(page) == [{"text": "@lan.nguyen " + TEXT, "replyTo": None, "mention": "lan.nguyen"}]
+    picked = next(s for s in result["steps"] if s["step"] == "MENTION_PICKED")
+    assert picked["action"].endswith(">> [class*='suggest-item' i]")
+
+
+def test_suggestion_list_without_the_exact_username_is_not_used(open_console):
+    page = open_console("mention_1214")
+    # "lan.ng" lists lan.nguyen and lan.nguyen2, neither is exactly the viewer; the "Đề xuất" panel never is.
+    result = sender().send(page, request(username="lan.ng"), ACCOUNT)
+    assert result["status"] == "CONFIRMED" and result["mode"] == "NORMAL", result
+    assert sent(page) == [{"text": TEXT, "replyTo": None, "mention": None}]
+    skipped = next(s for s in result["steps"] if s["step"] == "MENTION_SKIPPED")
+    assert "@lan.ng" in skipped["detail"]

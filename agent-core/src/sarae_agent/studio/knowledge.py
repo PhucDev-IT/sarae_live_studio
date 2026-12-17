@@ -82,13 +82,68 @@ def load_shop(service) -> dict:
         return {"policies": dict(DEFAULT["policies"]), "qa": []}
 
 
+def _plain_keyword(word: str) -> bool:
+    return word == fold(word)
+
+
+def keyword_span(text: str, keyword: str, gap: int = 2) -> tuple[int, ...] | None:
+    """Indices of the words of ``text`` that a shop keyword matches, or None. Whole words only, case-insensitive.
+
+    - A keyword the shop typed WITHOUT accents ("doi", "kiem hang") matches the comment accent-folded, as before the
+      port (dev 7f17c26): "doi" answers "Shop có đổi được không". Several such words must come in the keyword's order,
+      with at most ``gap`` other words between them: "phai mau" answers "màu đen có bị phai màu không" but not "màu
+      này phải không" (review 17 Dec 2026).
+    - A keyword WITH accents (source sarae-ai-live-studio vi/text.keyword_span): accents count when the viewer typed
+      them ("phai màu" does not match "phải" in "màu này phải không"); a comment typed without accents matches either
+      way; its words may come in any order inside a window of its length plus ``gap`` words ("phai màu" matches "Màu
+      đen có phai ra màu trắng k ạ", live 11 Dec 2026)."""
+    kw = re.findall(r"\w+", unicodedata.normalize("NFC", keyword or "").lower())
+    tw = re.findall(r"\w+", unicodedata.normalize("NFC", text or "").lower())
+    if not kw or not tw:
+        return None
+    if all(_plain_keyword(k) for k in kw):
+        folded = [fold(t) for t in tw]
+        for i, word in enumerate(folded):
+            if word != kw[0]:
+                continue
+            used, j = [i], i
+            for k in kw[1:]:
+                j = next((n for n in range(j + 1, min(len(folded), j + 2 + gap)) if folded[n] == k), None)
+                if j is None:
+                    break
+                used.append(j)
+            else:
+                return tuple(used)
+        return None
+    typed_with_accents = not all(_plain_keyword(t) for t in tw)
+
+    def same(k: str, t: str) -> bool:
+        # a viewer who types accents means them: "phải" in "phải không" is not the "phai" of "phai màu" (fade); a
+        # comment typed without accents ("mau den co phai k") matches either way
+        return fold(k) == fold(t) and (k == t or _plain_keyword(t) or not typed_with_accents)
+
+    size = len(kw) + (gap if len(kw) > 1 else 0)
+    for i, first in enumerate(tw):
+        if not any(same(k, first) for k in kw):
+            continue
+        window = range(i, min(len(tw), i + size))
+        used: list[int] = []
+        for k in kw:
+            j = next((j for j in window if j not in used and same(k, tw[j])), None)
+            if j is None:
+                break
+            used.append(j)
+        else:
+            return tuple(sorted(used))
+    return None
+
+
 def qa_match(text: str, qa: list[dict]) -> dict | None:
     """The one Q&A entry whose keywords all appear in a short comment; None when zero or several match."""
     words = fold(text)
     if not words or len(words.split()) > QA_MAX_WORDS:
         return None
-    padded = f" {words} "
-    hits = [item for item in qa if all(f" {fold(word)} " in padded for word in item["keywords"])]
+    hits = [item for item in qa if all(keyword_span(text, word) is not None for word in item["keywords"])]
     return hits[0] if len(hits) == 1 else None
 
 
@@ -148,7 +203,13 @@ def money_values(text: str) -> set[int]:
 
 
 def allowed_money(*sources) -> set[int]:
-    """Every amount the data the AI saw really contains (prices as numbers, money written in shop texts)."""
+    """Every amount the data the AI saw really contains (prices as numbers, money written in shop texts), and each
+    one rounded to the thousand as the host says it (317.250đ -> "317k", review 17 Dec 2026)."""
+    values = _amounts(*sources)
+    return values | {(v + 500) // 1000 * 1000 for v in values if v >= 1000}
+
+
+def _amounts(*sources) -> set[int]:
     values: set[int] = set()
     for source in sources:
         if source is None:
@@ -160,10 +221,22 @@ def allowed_money(*sources) -> set[int]:
         elif isinstance(source, str):
             values |= money_values(source)
         elif isinstance(source, dict):
-            values |= allowed_money(*source.values())
+            values |= _amounts(*source.values())
         elif isinstance(source, (list, tuple, set)):
-            values |= allowed_money(*source)
+            values |= _amounts(*source)
     return values
+
+
+# The shop sounding unsure about its own product (source validation.LIMITATION, PM 18 Nov: "nghe như shop không biết
+# hàng mình bán"). Only about the shop / the product: "Mình chưa rõ cân nặng thì cho shop xin số cân nha" is the viewer.
+_UNSURE = re.compile(
+    r"\bchua (?:co (?:thong tin|chinh sach)|xac nhan|nam duoc|biet chac)\b"
+    r"|\b(?:shop|em|ben em|ben shop|phan nay|mau nay|cai nay|san pham nay|thong tin)\b(?:\s+\w+){0,4}?"
+    r"\s+chua (?:ro|xac dinh)\b")
+# Claims about the shop's orders, buyers or reviews the data never has ("Chưa có ai mua mẫu này", "shop chưa có đơn").
+# Adjacent words only, as the source: "Shop không có size XXL đâu ạ, mình lấy XL rồi lên đơn nha" is an answer.
+_SHOP_HISTORY = re.compile(r"\b(?:chua|khong) co (?:ai|nguoi nao|khach|don|luot|danh gia|review|phan hoi)\b"
+                           r"(?! (?:toi thieu|hang toi thieu))")
 
 
 def tidy_reply(reply: str, allowed: set[int]) -> tuple[str, list[str]]:
@@ -171,12 +244,17 @@ def tidy_reply(reply: str, allowed: set[int]) -> tuple[str, list[str]]:
     if not reply:
         return reply, []
     kept, dropped = [], []
+    dependent = False
     for sentence in re.split(r"(?<=[.!?…])\s+", reply):
         if not sentence.strip():
             continue
-        if FILLER.search(fold(sentence)) or money_values(sentence) - allowed or free_shipping_claim(sentence):
+        if (FILLER.search(fold(sentence)) or money_values(sentence) - allowed or free_shipping_claim(sentence)
+                or _UNSURE.search(fold(sentence)) or _SHOP_HISTORY.search(fold(sentence))
+                or (dependent and re.match(r"^(?:nen|vi|ma|thi|nhung|roi|la)\b", fold(sentence)))):
             dropped.append(sentence)
+            dependent = True
         else:
+            dependent = False
             kept.append(sentence)
     return " ".join(kept).strip(), dropped
 

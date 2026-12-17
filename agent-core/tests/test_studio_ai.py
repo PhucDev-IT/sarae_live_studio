@@ -244,21 +244,53 @@ def test_reply_prompt_sizes_by_weight_when_height_is_missing():
     # Weight alone is enough: no "need your height" and no operator review for it.
     assert "chỉ cho cân nặng" in rule and "không bắt hỏi chiều cao" in rule and "needs_review = false" in rule
     assert "ưu tiên cân nặng" in rule and "ngoài bảng size" in rule
-    # Out of range: one short line, no "ngoài bảng size / không cam kết" tail; in range: "Mình 54kg mặc size M vừa nha."
+    # Out of range: one short line, no "ngoài bảng size / không cam kết" tail; in range: "Mình 54kg mặc size M nha."
     # (the owner calls viewers "mình", never "bạn", 29 Nov)
     assert "Mẫu này có size đến 65kg thôi ạ." in rule and "KHÔNG thêm câu nào khác" in rule
-    assert "Mình 54kg mặc size M vừa nha." in rule
+    # owner 14 Dec 2026: "vừa" only answers a fit question
+    assert "Mình 54kg mặc size M nha." in rule and "chỉ nói 'vừa' khi khách hỏi" in rule
+    assert "vừa nha.'" not in rule
 
 
-def test_reply_prompt_sends_on_air_requests_to_review():
+def test_reply_prompt_points_presenter_requests_to_the_video_and_the_cart():
     from sarae_agent.studio.ai import reply_prompt
     system, _ = reply_prompt("đứng xa xem quần đi", "Lan", None)
     rule = system.split("6c.")[1].split("7.")[0]
-    # "Stand back so I can see" must not get a promise the video can't keep: hold it for the seller.
-    assert "đứng xa" in rule and "KHÔNG hứa" in rule
-    assert "Reply rỗng" in rule and "needs_review = true" in rule
-    # "Lên mã 3 đi" asks for another product, not an action on air: the lineup answer (rule 11), sent at once.
-    assert "'lên mã 3 đi'" in rule and "quy tắc 11" in rule and "đổi mẫu cho xem" not in rule
+    # the recorded presenter cannot act: the owner's line, no promise, never "step back" to the viewer
+    assert "video quay sẵn" in rule and "KHÔNG hứa làm" in rule and "giỏ hàng" in rule and "đứng xa" in rule
+    # restored (review 17 Dec): asking to SEE the back / a close-up / a try-on names what was asked, then the pictures
+    assert "mặt sau" in rule and "cận chất vải" in rule and "mặc thử" in rule and "nhắc đúng điều khách xin" in rule
+    assert "độ dài" in rule and "needs_review = false" in rule and "needs_review = true" not in rule
+    # "Lên mã 3 đi" asks for another product, not an action on air: the lineup answer (rule 11)
+    assert "'lên mã 3 đi'" in rule and "quy tắc 11" in rule
+
+
+def test_reply_prompt_carries_the_sources_missing_fact_order_and_keeps_review_for_delivery_and_presenters():
+    from sarae_agent.studio.ai import reply_prompt
+    system, _ = reply_prompt("có màu đen không", "Lan", None)
+    missing = system.split("2. ")[1].split("2b.")[0]
+    assert "mẫu này shop có màu trắng thôi ạ" in missing and "chưa nắm được" in missing
+    assert missing.index("(1)") < missing.index("(2)") < missing.index("(3)") and "giỏ hàng" in missing.split("(3)")[1]
+    assert "cắt gấu" in missing and "live nick khác" in missing and "không đẩy sang giỏ" in missing
+    assert "KHÔNG thay quy tắc 10b và 12" in missing
+    quality = system.split("2d.")[1].split("3.")[0]
+    assert "Hỏi chất lượng" in quality and "không đẩy sang giỏ thay câu trả lời" in quality
+    # nothing after the output instruction can override the numbered rules (10b / 12 still send to review)
+    assert system.rstrip().endswith("reason (ngắn, nêu dữ kiện đã dùng hoặc còn thiếu).")
+    assert "Quy tắc cập nhật" not in system
+    assert "reply rỗng, needs_review = true, reason 'chưa có thời gian giao'" in system
+    assert "needs_review = true, reason 'chưa có thông tin người mẫu" in system
+
+
+def test_reply_prompt_length_rule_leaves_room_for_the_size_line_and_the_way_out():
+    from sarae_agent.studio.ai import reply_prompt
+    system, _ = reply_prompt("50kg mặc size gì", "Lan", None)
+    rule = system.split("\n4. ")[1].split("4b.")[0]
+    assert "tối đa 2 câu" in rule and "câu riêng" in rule
+    assert "câu mẫu (cau_mau) của tư vấn size đọc nguyên văn, không tính vào giới hạn" in rule
+    variants = system.split("4c.")[1].split("5.")[0]
+    assert "'hết hàng'" in variants and "'shop hết rồi'" in variants and "317k" in variants
+
 
 
 def test_a_weight_only_chart_hides_height_from_the_ai():
@@ -272,7 +304,8 @@ def test_a_weight_only_chart_hides_height_from_the_ai():
     assert facts["bang_size_chi_theo"] == ["cân nặng"] and facts["colors"] == ["Xanh than"]
     assert product["facts"]["sizes"][0]["height_min"] is None  # the stored product is untouched
     system, data = reply_prompt("1m60 48kg mặc size gì", "Lan", product)
-    assert "bỏ qua" in system and "KHÔNG nhắc tới" in system and "chưa xác định" in system
+    # a measurement the chart lacks (sarae-ai-live-studio): the weight answers, or the weight is asked; no remark on it
+    assert "KHÔNG nhận xét số đo đó" in system and "chưa xác định" in system and "xin cân nặng" in system
     assert "height" not in data and "bang_size_chi_theo" in data
     # A chart with both measures keeps both; no chart leaves facts alone.
     both = {"sizes": [{"size": "M", "weight_min": 40, "weight_max": 50, "height_min": 150, "height_max": 160}]}
@@ -285,7 +318,7 @@ def test_reply_prompt_thanks_orders_and_never_promises_to_check_back():
     system, _ = reply_prompt("đã săn 109k", "Nguyễn Hà", None)
     assert "nói lịch sự rằng shop sẽ kiểm tra" not in system  # the old rule that produced the filler
     missing = system.split("2.")[1].split("2b.")[0]
-    assert "KHÔNG BAO GIỜ" in missing and "reply rỗng" in missing and "needs_review = true" in missing
+    assert "giỏ hàng" in missing and "needs_review = false" in missing and "không hứa kiểm tra" in missing
     order = system.split("2b.")[1].split("3.")[0]
     assert "đã săn" in order and "đã đặt" in order and "cảm ơn" in order and "intent ORDER" in order
     assert "needs_review = false" in order and "không nhắc lại hay xác nhận giá" in order
@@ -479,3 +512,11 @@ def test_smart_size_gives_the_ai_the_computed_size_and_the_seller_the_reason(stu
     result = ai.reply({"comment": "m52-49kg mặc size gì", "product_id": product["id"]})
     assert "TU_VAN_SIZE" not in json.dumps(fake.calls[-1]["body"], ensure_ascii=False).split("DATA:")[-1]
     assert result["reason"] == "bảng size"
+
+
+def test_reply_drops_the_ai_opening_on_the_viewers_own_name(studio):
+    # live 11 Dec 2026: "@Trần Phương Phương ơi, ..." (TikTok adds "@name", the voice calls the name itself)
+    ai, _ = ai_for(studio, {"intent": "ASK_COLOR", "reply": "Phương ơi, mẫu này shop có màu trắng thôi ạ.",
+                            "needs_review": False, "reason": ""})
+    result = ai.reply({"comment": "có màu đen không", "username": "Trần Phương"})
+    assert result["reply"] == "Mẫu này shop có màu trắng thôi ạ."

@@ -1,7 +1,7 @@
 {
   "name": "sarae-agent-desktop",
   "private": true,
-  "version": "0.4.3",
+  "version": "0.4.4",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -14,6 +14,7 @@
     "test:obs": "node --experimental-strip-types --test tests/obsConnection.test.ts",
     "test:live": "node --experimental-strip-types --test tests/livePresentation.test.ts",
     "test:phone": "node --experimental-strip-types --test tests/phoneLink.test.ts",
+    "test:account": "node --experimental-strip-types --test tests/accountLock.test.ts",
     "tauri": "tauri"
   },
   "dependencies": {

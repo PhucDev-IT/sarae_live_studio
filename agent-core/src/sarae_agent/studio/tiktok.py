@@ -189,7 +189,7 @@ class TikTokConnector:
                         continue
                     if self._browser is not browser:
                         return
-                    self.service.set_setting("product_detail:" + job["id"], detail)
+                    self.service.save_product_detail(job["id"], detail)
                 progress["done"] += 1
                 self.emit("studio.changed", {"method": "studio.tiktok.details"})
                 time.sleep(DETAIL_GAP_SECONDS)  # a pause between pages, like a person browsing
@@ -223,7 +223,7 @@ class TikTokConnector:
             if not browser.status().get("browser_open"):
                 raise StudioError("TIKTOK_NOT_CONNECTED", "Hãy kết nối TikTok LIVE Console trước.")
             detail = self._call(lambda: browser.read_product_detail(product["tiktok_product_id"]))
-            self.service.set_setting("product_detail:" + product["id"], detail)
+            detail = self.service.save_product_detail(product["id"], detail)
             return {"detail": detail}
         finally:
             self._syncing.release()

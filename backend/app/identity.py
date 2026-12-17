@@ -5,6 +5,11 @@ enabled) and one-time activation keys; activating a key registers a device with 
 keys and credentials are stored. Customers never sign in with a password: the random one exists only because the
 column is required.
 
+Offline limit: `licenses.offline_grace_hours` is how long a customer's Studio keeps working while it cannot reach the
+server (hours since its last good license check; 72 by default). NULL means "until the license expiry date"; the
+gateway sends that as GRACE_UNTIL_EXPIRY_HOURS so a client needs no special case (the expiry date still locks it).
+There is no migration tool for this file: `_prepare` adds missing columns to an older database in place.
+
 Used by the gateway (activation, device auth), the admin page and the CLI tools.studio_admin.
 """
 import hashlib
@@ -21,6 +26,14 @@ from pydantic import BaseModel, Field
 from app.database import DATA_DIR
 
 DB = DATA_DIR / "identity.sqlite3"
+DEFAULT_OFFLINE_GRACE_HOURS = 72
+OFFLINE_GRACE_RANGE = (24, 365 * 24)       # what the admin may set, in hours (1 to 365 days)
+GRACE_UNTIL_EXPIRY_HOURS = 10 * 365 * 24   # sent as grace_hours for "until expiry" (NULL): longer than any license
+
+
+def grace_hours_for_client(offline_grace_hours: int | None) -> int:
+    """The license's offline limit as the gateway sends it (`grace_hours`)."""
+    return GRACE_UNTIL_EXPIRY_HOURS if offline_grace_hours is None else int(offline_grace_hours)
 
 
 def now() -> str:
@@ -64,9 +77,10 @@ def _prepare(db):
         id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL,
         salt TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('SUPER_ADMIN','OWNER')),
         active INTEGER NOT NULL DEFAULT 1)""")
-    db.execute("""CREATE TABLE IF NOT EXISTS licenses (
+    db.execute(f"""CREATE TABLE IF NOT EXISTS licenses (
         owner_id TEXT PRIMARY KEY, expires_at TEXT, max_agents INTEGER NOT NULL DEFAULT 1,
-        enabled INTEGER NOT NULL DEFAULT 1)""")
+        enabled INTEGER NOT NULL DEFAULT 1, offline_grace_hours INTEGER DEFAULT {DEFAULT_OFFLINE_GRACE_HOURS})""")
+    _add_column(db, "licenses", "offline_grace_hours", f"INTEGER DEFAULT {DEFAULT_OFFLINE_GRACE_HOURS}")
     db.execute("""CREATE TABLE IF NOT EXISTS activation_keys (
         key_hash TEXT PRIMARY KEY, owner_id TEXT NOT NULL, used_at TEXT, created_at TEXT NOT NULL)""")
     db.execute("""CREATE TABLE IF NOT EXISTS registered_agents (
@@ -74,6 +88,17 @@ def _prepare(db):
         credential_hash TEXT UNIQUE NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
         created_at TEXT NOT NULL, platform TEXT NOT NULL DEFAULT 'WINDOWS')""")
     return db
+
+
+def _add_column(db, table: str, column: str, definition: str) -> None:
+    """Bring a database made by an older server up to date. Existing rows read the column's DEFAULT."""
+    if column in {row[1] for row in db.execute(f"PRAGMA table_info({table})")}:
+        return
+    try:
+        db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+    except sqlite3.OperationalError as exc:      # the gateway and the admin page may both get here first
+        if "duplicate column" not in str(exc).lower():
+            raise
 
 
 def agent_error(status: int, detail: str, code: str) -> HTTPException:

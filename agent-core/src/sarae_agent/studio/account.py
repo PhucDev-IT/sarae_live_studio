@@ -5,7 +5,10 @@
   one DPAPI-protected file in the studio data directory. The credential is never logged or returned.
 - The license is checked at startup (background thread, never blocking) and then every 6 hours.
 - Offline (network error, 5xx): the app stays open while the last good check is younger than ``grace_hours``
-  (72 h). ``LICENSE_EXPIRED`` locks the app; ``AGENT_NOT_ACTIVATED``/``AGENT_UNAUTHORIZED``/``AGENT_REVOKED``
+  (per customer, set on the admin page: 72 h by default, up to "until the license expiry date", sent as 87600 h)
+  and the license date has not passed. Past that the app locks with ``OFFLINE_GRACE_EXPIRED`` but keeps the
+  credential and keeps retrying every 30 s, so it unlocks by itself once the server answers (no new key needed).
+  ``LICENSE_EXPIRED`` locks the app; ``AGENT_NOT_ACTIVATED``/``AGENT_UNAUTHORIZED``/``AGENT_REVOKED``
   forget the credential. A running LIVE is never cut: the transport keeps it working (see transport.py).
 - ``SARAE_STUDIO_DEV_UNLICENSED=1`` bypasses the license for dev/test, with a warning in the log.
 """
@@ -36,6 +39,8 @@ RETRY_SECONDS = 10 * 60
 # Server not reachable (home PC off, tunnel down, no network): try again soon so the app comes back by itself.
 OFFLINE_RETRY_SECONDS = 30
 DEFAULT_GRACE_HOURS = 72
+# Longest offline limit a server may send: its "until the license expiry date" value (backend identity.py).
+MAX_GRACE_HOURS = 10 * 365 * 24
 # The local clock may be a little behind the time of the last check; further back is treated as tampering.
 CLOCK_BACK_TOLERANCE = 10 * 60
 AUTH_CODES = frozenset({"AGENT_NOT_ACTIVATED", "AGENT_UNAUTHORIZED", "AGENT_REVOKED"})
@@ -50,13 +55,37 @@ MESSAGES = {
     "AGENT_UNAUTHORIZED": "Thông tin kích hoạt của máy không còn hợp lệ. Hãy kích hoạt lại.",
     "AGENT_REVOKED": "Máy này đã bị gỡ khỏi tài khoản Sarae. Hãy nhập mã kích hoạt mới.",
     "LICENSE_EXPIRED": "License Sarae đã hết hạn. Liên hệ Sarae để gia hạn.",
-    "OFFLINE_GRACE_EXPIRED": "Đã quá 72 giờ chưa kiểm tra được license với server Sarae. Kết nối mạng rồi bấm Kiểm tra lại.",
-    "LICENSE_UNCHECKED": "Chưa kiểm tra được license với server Sarae. Kết nối mạng rồi bấm Kiểm tra lại.",
+    "OFFLINE_GRACE_EXPIRED": "Đã quá thời gian dùng offline cho phép mà chưa kết nối được server Sarae. "
+                             "Kết nối mạng lại: Studio tự mở, không cần mã kích hoạt mới.",
+    "LICENSE_UNCHECKED": "Chưa kiểm tra được license với server Sarae. "
+                         "Kết nối mạng lại: Studio tự mở, không cần mã kích hoạt mới.",
     "SERVER_UNREACHABLE": "Không kết nối được server Sarae. Kiểm tra mạng rồi thử lại.",
     "SERVER_URL_INVALID": "SARAE_STUDIO_SERVER_URL phải dùng https:// (http:// chỉ cho localhost).",
     "RATE_LIMITED": "Thử quá nhiều lần. Hãy đợi một lúc rồi thử lại.",
     "CREDENTIAL_UNREADABLE": "Không đọc được thông tin kích hoạt đã lưu (khác Windows user hoặc máy khác). Hãy kích hoạt lại.",
 }
+
+
+def _show_hours(hours: float) -> str:
+    hours = int(hours)
+    return f"{hours // 24} ngày" if hours % 24 == 0 else f"{hours} giờ"
+
+
+def offline_expired_message(grace_hours: float) -> str:
+    return (f"Đã quá {_show_hours(grace_hours)} chưa kết nối được server Sarae (giới hạn dùng offline của tài khoản). "
+            "Kết nối mạng lại: Studio tự mở, không cần mã kích hoạt mới.")
+
+
+CLOCK_BACK_MESSAGE = ("Đồng hồ máy đang lùi về trước lần kiểm tra license gần nhất. Chỉnh lại ngày giờ Windows "
+                      "hoặc kết nối mạng: Studio tự mở lại, không cần mã kích hoạt mới.")
+
+
+def _grace_hours(license_: dict) -> float:
+    """The customer's offline limit from the last good check, clamped to what a server may send."""
+    grace = license_.get("grace_hours", DEFAULT_GRACE_HOURS)
+    if isinstance(grace, bool) or not isinstance(grace, (int, float)):
+        return DEFAULT_GRACE_HOURS
+    return min(max(grace, 0), MAX_GRACE_HOURS)
 
 
 def _iso(epoch: float | None) -> str | None:
@@ -223,29 +252,38 @@ class StudioAccount:
 
     def _evaluate(self, now: float) -> tuple[str, str | None, float | None]:
         """(state, reason, grace_until) — state: unactivated, active, offline, locked."""
+        state, reason, grace_until, _ = self._evaluate_full(now)
+        return state, reason, grace_until
+
+    def _evaluate_full(self, now: float) -> tuple[str, str | None, float | None, str | None]:
+        """_evaluate plus the message for the reason when it depends on this license (offline limit, clock)."""
         record = self._record_for_server()
         if record is None:
-            return "unactivated", self._notice, None
+            return "unactivated", self._notice, None, None
         lock = record.get("lock")
         if isinstance(lock, dict) and lock.get("code"):
-            return "locked", str(lock["code"]), None
+            return "locked", str(lock["code"]), None, None
         checked = record.get("checked_at")
         if not isinstance(checked, (int, float)):
-            return "locked", "LICENSE_UNCHECKED", None
+            return "locked", "LICENSE_UNCHECKED", None, None
+        if now < checked - CLOCK_BACK_TOLERANCE:
+            return "locked", "OFFLINE_GRACE_EXPIRED", None, CLOCK_BACK_MESSAGE
         license_ = record.get("license") or {}
-        grace = license_.get("grace_hours", DEFAULT_GRACE_HOURS)
-        grace = DEFAULT_GRACE_HOURS if isinstance(grace, bool) or not isinstance(grace, (int, float)) else min(max(grace, 0), 168)
-        grace_until = checked + grace * 3600
-        if now > grace_until or now < checked - CLOCK_BACK_TOLERANCE:
-            return "locked", "OFFLINE_GRACE_EXPIRED", None
-        expires = _epoch(license_.get("expires_at"))
+        grace = _grace_hours(license_)
         offset = record.get("server_offset", 0.0)
-        server_now = now + (offset if isinstance(offset, (int, float)) else 0.0)
-        if expires is not None and server_now >= expires:
-            return "locked", "LICENSE_EXPIRED", None
+        offset = offset if isinstance(offset, (int, float)) and not isinstance(offset, bool) else 0.0
+        expires = _epoch(license_.get("expires_at"))
+        if expires is not None and now + offset >= expires:
+            return "locked", "LICENSE_EXPIRED", None, None
+        # Usable offline until the customer's limit runs out, never past the license date (local clock).
+        grace_until = checked + grace * 3600
+        if expires is not None:
+            grace_until = min(grace_until, expires - offset)
+        if now > grace_until:
+            return "locked", "OFFLINE_GRACE_EXPIRED", None, offline_expired_message(grace)
         if self._last_error and self._last_error.get("offline") and (self._last_attempt or 0) >= checked:
-            return "offline", self._last_error["code"], grace_until
-        return "active", None, grace_until
+            return "offline", self._last_error["code"], grace_until, None
+        return "active", None, grace_until, None
 
     def licensed(self) -> bool:
         if self.dev_bypass:
@@ -258,19 +296,21 @@ class StudioAccount:
             raise StudioError("VALIDATION_ERROR", "Unexpected parameters.", {"fields": sorted(map(str, params))})
         now = self._clock()
         with self._lock:
-            state, reason, grace_until = self._evaluate(now)
+            state, reason, grace_until, message = self._evaluate_full(now)
             record = self._record_for_server() or {}
             license_ = record.get("license") or {}
             error = {k: v for k, v in self._last_error.items() if k in ("code", "message")} if self._last_error else None
             result = {
                 "state": state, "licensed": self.dev_bypass or state in ("active", "offline"),
-                "dev_bypass": self.dev_bypass, "reason": reason, "message": MESSAGES.get(reason or "", None),
+                "dev_bypass": self.dev_bypass, "reason": reason,
+                "message": message or MESSAGES.get(reason or "", None),
                 "activated": bool(record), "server_url": self.raw_server_url, "agent_id": record.get("agent_id"),
                 "device_name": license_.get("hostname") or record.get("hostname") or self.hostname,
                 "email": license_.get("email"), "expires_at": license_.get("expires_at"),
                 "max_agents": license_.get("max_agents"), "activated_at": _iso(record.get("activated_at")),
                 "checked_at": _iso(record.get("checked_at")), "last_attempt_at": _iso(self._last_attempt),
                 "grace_until": _iso(grace_until) if state == "offline" else None,
+                "grace_hours": _grace_hours(license_) if record else None,
                 "last_error": error, "checking": self._checking,
             }
         try:
@@ -428,8 +468,7 @@ class StudioAccount:
                     "max_agents": value.get("max_agents") if isinstance(value.get("max_agents"), int) else None,
                     "agent_id": str(value.get("agent_id") or "")[:100] or None,
                     "hostname": str(value.get("hostname") or "")[:100] or None,
-                    "grace_hours": value.get("grace_hours") if isinstance(value.get("grace_hours"), (int, float))
-                    and not isinstance(value.get("grace_hours"), bool) else DEFAULT_GRACE_HOURS}
+                    "grace_hours": _grace_hours(value)}
         with self._lock:
             if self._record is None or self._record.get("agent_id") != agent:
                 return  # forgotten or re-activated meanwhile
@@ -465,7 +504,11 @@ class StudioAccount:
     def tick(self) -> None:
         """One step of the background loop: check when due, and tell the UI when the state changed by itself
         (grace window over, license date reached)."""
-        due = self.auth() is not None and self._clock() >= self._next_check
+        now = self._clock()
+        # A clock moved back (locks with CLOCK_BACK_MESSAGE) leaves _next_check far ahead: check now, so the app
+        # opens by itself as the message promises.
+        clock_back = self._last_attempt is not None and now < self._last_attempt - CLOCK_BACK_TOLERANCE
+        due = self.auth() is not None and (now >= self._next_check or clock_back)
         if due:
             try:
                 self.check()
