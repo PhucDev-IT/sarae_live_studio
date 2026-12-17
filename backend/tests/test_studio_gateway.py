@@ -2,6 +2,7 @@
 python -m unittest tests.test_studio_gateway   (or python -m pytest tests/test_studio_gateway.py)"""
 import io
 import json
+import sqlite3
 import tempfile
 import threading
 import time
@@ -202,6 +203,45 @@ class AuthAndLicenseTests(GatewayTestCase):
         self.assertEqual(body["grace_hours"], 72)
         datetime.fromisoformat(body["server_time"])
         self.assertNotIn("agent_credential", response.text)
+
+    def test_license_sends_the_customers_offline_limit(self):
+        device = self.activate()
+        url = "/api/studio/v1/license"
+        studio_admin.set_offline_grace("a@example.test", 30 * 24)
+        self.assertEqual(self.client.get(url, headers=self.auth(device)).json()["grace_hours"], 720)
+        studio_admin.set_offline_grace("a@example.test", None)    # until the expiry date
+        self.assertEqual(self.client.get(url, headers=self.auth(device)).json()["grace_hours"],
+                         identity.GRACE_UNTIL_EXPIRY_HOURS)
+        for bad in (0, 23, 366 * 24, True, "72"):
+            with self.assertRaises(studio_admin.AdminError, msg=bad):
+                studio_admin.set_offline_grace("a@example.test", bad)
+        owner_c = studio_admin.create_customer("c@example.test", 1, None, 7 * 24)
+        self.assertEqual(studio_admin.customers()[2]["offline_grace_hours"], 168, owner_c)
+
+    def test_old_database_gets_the_offline_column(self):
+        """A server updated in place: identity.sqlite3 made before the column existed keeps working, 72 h each."""
+        old = Path(self.tmp.name) / "old-identity.sqlite3"
+        db = sqlite3.connect(old)
+        db.executescript("""
+            CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL,
+                salt TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('SUPER_ADMIN','OWNER')),
+                active INTEGER NOT NULL DEFAULT 1);
+            CREATE TABLE licenses (owner_id TEXT PRIMARY KEY, expires_at TEXT, max_agents INTEGER NOT NULL DEFAULT 1,
+                enabled INTEGER NOT NULL DEFAULT 1);
+            INSERT INTO users VALUES ('own_old', 'old@example.test', 'x', '00', 'OWNER', 1);
+            INSERT INTO licenses VALUES ('own_old', NULL, 2, 1);""")
+        db.commit()
+        db.close()
+        with patch.object(identity, "DB", old):
+            device = self.activate("old@example.test")
+            body = self.client.get("/api/studio/v1/license", headers=self.auth(device)).json()
+            self.assertEqual((body["email"], body["max_agents"], body["grace_hours"]), ("old@example.test", 2, 72))
+            studio_admin.create_customer("new@example.test", 1, None)       # named columns after the ALTER
+            studio_admin.set_offline_grace("old@example.test", 14 * 24)
+            self.assertEqual(self.client.get("/api/studio/v1/license", headers=self.auth(device)).json()["grace_hours"],
+                             336)
+            with identity.db_open():
+                pass                                                           # a second open does not ALTER again
 
     def test_license_never_expires(self):
         device = self.activate("b@example.test")
@@ -460,6 +500,16 @@ class AdminCliTests(GatewayTestCase):
         self.assertError(self.client.get("/api/studio/v1/license", headers=self.auth(device)), 403, "AGENT_REVOKED")
         self.assertEqual(self.cli("issue-key", "--email", "nobody@example.test")[0], 1)
         self.assertEqual(self.cli("create-customer", "--email", "c@example.test", "--never")[0], 1)
+
+    def test_cli_offline_limit(self):
+        self.assertEqual(self.cli("create-customer", "--email", "d@example.test", "--never", "--offline-days", "7")[0], 0)
+        self.assertIn("offline 7 ngày", self.cli("list")[1])
+        self.assertEqual(self.cli("set-offline", "--email", "d@example.test", "--until-expiry")[0], 0)
+        self.assertIn("offline đến ngày hết hạn", self.cli("list")[1])
+        self.assertEqual(self.cli("set-offline", "--email", "d@example.test", "--days", "30")[0], 0)
+        self.assertIn("offline 30 ngày", self.cli("list")[1])
+        self.assertEqual(self.cli("set-offline", "--email", "d@example.test", "--days", "0")[0], 1)
+        self.assertIn("offline 3 ngày", self.cli("list")[1].split("a@example.test")[1].splitlines()[0])
 
 
 if __name__ == "__main__":

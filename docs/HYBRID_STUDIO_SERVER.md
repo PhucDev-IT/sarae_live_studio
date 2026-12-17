@@ -65,6 +65,9 @@ Cần xác thực máy. Trả về:
  "max_agents": 2, "agent_id": "agt_…", "hostname": "…",
  "server_time": "<ISO UTC>", "grace_hours": 72}
 ```
+`grace_hours` là **giới hạn dùng offline của khách đó** (cột `licenses.offline_grace_hours` trong `identity.sqlite3`, admin đặt
+cho từng khách, mặc định 72). Khách đặt "Đến ngày hết hạn" (NULL trong DB) được gửi là `87600` (10 năm): Studio vẫn khóa
+ở ngày hết hạn license. Studio bản cũ (trước khi có cài đặt này) tự giới hạn tối đa 168 giờ (7 ngày) cho tới khi cập nhật.
 
 ### `GET /api/studio/v1/voices`
 Cần xác thực máy. Mọi khách có license đều thấy **tất cả** giọng.
@@ -91,7 +94,8 @@ Token của voice server (`SARAE_TTS_SERVER_TOKEN`) chỉ nằm trên gateway.
 
 - Chưa kích hoạt: chỉ hiện màn hình kích hoạt. Core từ chối mọi method khác với `LICENSE_REQUIRED`, trừ các method `account.*` và method trạng thái hệ thống.
 - Studio kiểm tra license khi khởi động và sau đó mỗi 6 giờ. Lần kiểm tra hợp lệ gần nhất được lưu (DPAPI) kèm `checked_at`.
-- Server không trả lời được (mạng hoặc 5xx): vẫn mở app nếu lần hợp lệ gần nhất chưa quá `grace_hours` (72 giờ). Quá hạn đó thì khóa app.
+- Server không trả lời được (mạng hoặc 5xx): vẫn mở app nếu lần hợp lệ gần nhất chưa quá `grace_hours` (giới hạn dùng offline của khách, mặc định 72 giờ, xem "Giới hạn dùng offline") và license chưa tới ngày hết hạn.
+- Quá giới hạn đó thì khóa app với `OFFLINE_GRACE_EXPIRED`, nhưng **giữ nguyên kích hoạt**: Core tự thử lại mỗi 30 giây và app tự mở ngay khi kết nối được server. Màn hình khóa ghi rõ là cần kết nối mạng lại (kèm nút "Kiểm tra lại"); form nhập mã chỉ hiện khi bấm "Nhập mã kích hoạt mới", vì mất mạng không cần mã mới. `LICENSE_UNCHECKED` (chưa kiểm tra được lần nào sau khi kích hoạt) hiện cùng màn hình đó. Đồng hồ máy lùi về trước lần kiểm tra gần nhất (quá 10 phút) cũng khóa với `OFFLINE_GRACE_EXPIRED`, kèm thông báo riêng: chỉnh lại giờ Windows hoặc kết nối mạng.
 - Server trả `LICENSE_EXPIRED`, `AGENT_REVOKED` hoặc `AGENT_UNAUTHORIZED`: khóa app, **nhưng không bao giờ cắt phiên LIVE đang chạy**. Phiên đang LIVE (video, OBS, trả lời bằng AI, giọng Edge) chạy tiếp đến khi kết thúc. Trong lúc đó chỉ chặn việc bắt đầu phiên LIVE mới và mở các màn hình khác.
 - Biến môi trường `SARAE_STUDIO_SERVER_URL` (mặc định `https://api.puns.id.vn`) dùng để chạy với gateway ở local.
 - Biến `SARAE_STUDIO_DEV_UNLICENSED=1` chỉ dành cho dev/test và bỏ qua license. Khi bật, Studio ghi log cảnh báo.
@@ -126,7 +130,7 @@ Dữ liệu trong `backend\data` là danh sách khách và máy đã kích hoạ
 
 Gateway vẫn chạy khi voice server tắt: license và kích hoạt vẫn hoạt động, còn TTS trả `TTS_UNAVAILABLE` và Studio đọc bằng giọng Edge.
 
-**PC không được ngủ.** Trong Windows, vào Settings → System → Power, đặt *Sleep* = *Never* khi cắm điện. Nếu máy ngủ thì mọi khách mất giọng clone, và nếu máy tắt quá 72 giờ thì khách bị khóa app.
+**PC không được ngủ.** Trong Windows, vào Settings → System → Power, đặt *Sleep* = *Never* khi cắm điện. Nếu máy ngủ thì mọi khách mất giọng clone, và nếu máy tắt lâu hơn giới hạn dùng offline của khách (mặc định 72 giờ) thì app của khách tạm khóa đến khi server chạy lại.
 
 ### Mẫu cloudflared `config.yml`
 
@@ -154,7 +158,8 @@ Chạy trong thư mục `backend` bằng Python của `backend\.venv`, ví dụ 
 |---|---|
 | `create-customer --username shop_linh --max-devices 2 --expires 2027-01-31` | Tạo khách và license. Hạn tính đến hết ngày đó theo giờ Việt Nam. Dùng `--never` nếu không có hạn. Mật khẩu được tạo ngẫu nhiên và không in ra, vì khách không đăng nhập. |
 | `issue-key --username shop_linh` | Cấp **một** mã kích hoạt dùng một lần cho một máy. Mã chỉ hiện một lần. |
-| `list` | Danh sách khách: trạng thái, số máy đang dùng / tối đa, hạn. |
+| `list` | Danh sách khách: trạng thái, số máy đang dùng / tối đa, hạn, giới hạn offline. |
+| `set-offline --username shop_linh --days 14` (hoặc `--until-expiry`) | Đổi giới hạn dùng offline (1 đến 365 ngày, hoặc đến ngày hết hạn license). `create-customer` nhận `--offline-days N` (mặc định 3). |
 | `extend --username shop_linh --expires 2027-06-30` (hoặc `--never`) | Đổi hạn license. |
 | `disable --username …` / `enable --username …` | Khóa hoặc mở license. Máy của khách nhận `LICENSE_EXPIRED`. |
 | `devices --username …` | Các máy đã kích hoạt (`agent_id`, tên máy, trạng thái). |
@@ -163,6 +168,15 @@ Chạy trong thư mục `backend` bằng Python của `backend\.venv`, ví dụ 
 | `usage [--username …] [--days 7]` | Usage TTS theo ngày (UTC+7): số câu, số lỗi, số ký tự, MB audio. |
 
 Phiên LIVE đang chạy của khách không bị cắt khi khóa hoặc gỡ máy (xem "Quy tắc license ở Studio").
+
+### Giới hạn dùng offline (từng khách)
+
+Studio của khách vẫn dùng được bấy lâu khi không kết nối được server (PC nhà tắt, tunnel lỗi, khách mất mạng), tính từ lần kiểm tra license hợp lệ gần nhất. Quá hạn thì app khóa đến khi kết nối lại; khách **không** cần mã mới.
+
+- Đặt ở trang admin (cột "Offline tối đa": 3 / 7 / 14 / 30 ngày / "Đến ngày hết hạn") hoặc CLI `set-offline`. API: `offline_grace_hours` trong `POST`/`PATCH /admin/api/customers` (số giờ từ 24 đến 8760, hoặc `null` = đến ngày hết hạn).
+- Khách cũ và khách tạo mới không chọn gì: 72 giờ (3 ngày), như trước. Server cũ cập nhật lên: `identity.sqlite3` tự thêm cột khi gateway hoặc trang admin mở DB lần đầu, không cần migration.
+- Studio nhận giá trị mới ở lần kiểm tra license hợp lệ tiếp theo (khi khởi động, mỗi 6 giờ, hoặc nút "Kiểm tra lại"). Máy đang offline vẫn dùng giới hạn cũ đến khi kết nối lại.
+- Đánh đổi: giới hạn càng dài thì khóa license hoặc gỡ máy càng chậm có hiệu lực với máy đang offline (chỉ áp dụng khi máy đó kết nối lại). Ngày hết hạn license vẫn khóa đúng hạn dù offline.
 
 ### Giới hạn đang áp dụng
 
@@ -173,7 +187,7 @@ Phiên LIVE đang chạy của khách không bị cắt khi khóa hoặc gỡ m�
 
 ## Trang admin (chỉ trên PC server)
 
-- Tab **Khách hàng**: tạo khách (nhận ngay mã kích hoạt), cấp thêm mã, đổi số máy tối đa và ngày hết hạn, bật/tắt ưu tiên TTS, khóa/mở license, xem và gỡ máy, xem usage 7 ngày. Mọi việc ở đây giống hệt lệnh CLI `tools.studio_admin`, CLI vẫn dùng được.
+- Tab **Khách hàng**: tạo khách (nhận ngay mã kích hoạt), cấp thêm mã, đổi số máy tối đa, ngày hết hạn và giới hạn dùng offline, bật/tắt ưu tiên TTS, khóa/mở license, xem và gỡ máy, xem usage 7 ngày. Mọi việc ở đây giống hệt lệnh CLI `tools.studio_admin`, CLI vẫn dùng được.
 - Tab **Giọng clone**: như mô tả bên dưới.
 
 ### Quản lý giọng (chỉ admin)

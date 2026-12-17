@@ -184,6 +184,17 @@ def _expiry(admin, body: dict):
     return admin.expiry_from_date(str(value)) if value else None
 
 
+def _offline(admin, body: dict):
+    """`offline_grace_hours`: whole hours (24 to 8760) the customer's Studio works without the server, or null =
+    until the license expiry date (identity.GRACE_UNTIL_EXPIRY_HOURS on the wire)."""
+    value = body.get("offline_grace_hours")
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    if value is not None and (isinstance(value, bool) or not isinstance(value, int)):
+        raise admin.AdminError("Giới hạn offline phải là số giờ.")
+    return admin.offline_grace(value)
+
+
 @app.get("/admin/api/customers")
 def customers(days: int = 7):
     from app import studio_gateway
@@ -200,19 +211,27 @@ def customers(days: int = 7):
         result.append({"email": r["email"], "status": admin.status_text(r), "enabled": bool(r["enabled"]),
                        "devices": r["devices"], "max_devices": r["max_agents"], "expires_at": expires,
                        "expires_text": admin.show_expiry(expires), "priority": r["id"] in priority,
+                       "offline_grace_hours": r["offline_grace_hours"],
+                       "offline_text": admin.show_offline(r["offline_grace_hours"]),
                        "usage": usage.get(r["id"], {"requests": 0, "failures": 0, "chars": 0})})
     return {"customers": result, "days": days}
 
 
 @app.post("/admin/api/customers")
 def create_customer(body: dict = Body(...)):
-    """Create the customer and hand back a first activation key (shown once)."""
+    """Create the customer and hand back a first activation key (shown once). `offline_grace_hours` is optional
+    (default 72; null = until the expiry date)."""
     email = str(body.get("username") or body.get("email") or "")  # a username; an email is fine too
     try:
         max_devices = int(body.get("max_devices") or 1)
     except (TypeError, ValueError):
         raise HTTPException(422, "Số máy phải là số.") from None
-    key = _run(lambda a: (a.create_customer(email, max_devices, _expiry(a, body)), a.issue_key(email))[1])
+
+    def create(admin):
+        grace = _offline(admin, body) if "offline_grace_hours" in body else admin.identity.DEFAULT_OFFLINE_GRACE_HOURS
+        admin.create_customer(email, max_devices, _expiry(admin, body), grace)
+        return admin.issue_key(email)
+    key = _run(create)
     log.info("customer created")
     return {"email": email.strip().lower(), "username": email.strip().lower(), "activation_key": key}
 
@@ -224,10 +243,12 @@ def new_key(email: str):
 
 @app.patch("/admin/api/customers/{email}")
 def update_customer(email: str, body: dict = Body(...)):
-    """Any of: `expires` (YYYY-MM-DD or null), `max_devices`, `enabled`, `priority`."""
+    """Any of: `expires` (YYYY-MM-DD or null), `max_devices`, `enabled`, `priority`, `offline_grace_hours`
+    (hours, or null = until the expiry date)."""
     from app import studio_gateway
 
     def apply(admin):
+        grace = _offline(admin, body) if "offline_grace_hours" in body else None   # refuse before saving anything
         if "expires" in body:
             admin.set_expiry(email, _expiry(admin, body))
         if "max_devices" in body:
@@ -235,6 +256,8 @@ def update_customer(email: str, body: dict = Body(...)):
                 admin.set_max_devices(email, int(body["max_devices"]))
             except (TypeError, ValueError):
                 raise admin.AdminError("Số máy phải là số.") from None
+        if "offline_grace_hours" in body:
+            admin.set_offline_grace(email, grace)
         if "enabled" in body:
             admin.set_enabled(email, bool(body["enabled"]))
         if "priority" in body:
@@ -309,12 +332,12 @@ main{max-width:1240px;margin:0 auto;padding:24px}
 /* forms */
 label{display:block;font-weight:600;font-size:12.5px;margin:0 0 6px}
 .hint{font-weight:400;color:var(--muted)}
-.grid-c{display:grid;grid-template-columns:2fr 1fr 1fr auto;gap:14px;align-items:end}
+.grid-c{display:grid;grid-template-columns:2fr 1fr 1fr 1fr auto;gap:14px;align-items:end}
 .grid-2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
 .stack>*+*{margin-top:14px}
-input[type=text],input[type=number],input[type=date],input[type=search],textarea{width:100%;height:38px;padding:0 12px;border:1px solid var(--line);border-radius:9px;background:var(--surface);color:var(--text);font:inherit;transition:border-color .15s,box-shadow .15s}
+input[type=text],input[type=number],input[type=date],input[type=search],select,textarea{width:100%;height:38px;padding:0 12px;border:1px solid var(--line);border-radius:9px;background:var(--surface);color:var(--text);font:inherit;transition:border-color .15s,box-shadow .15s}
 textarea{height:auto;min-height:76px;padding:9px 12px;resize:vertical;line-height:1.5}
-input:focus,textarea:focus{outline:0;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+input:focus,select:focus,textarea:focus{outline:0;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
 .search{position:relative;width:260px;max-width:100%}.search svg{position:absolute;left:11px;top:11px;color:var(--muted)}.search input{padding-left:34px;height:36px}
 .check{display:inline-flex;align-items:center;gap:8px;font-weight:500;font-size:13px;cursor:pointer;margin:0}
 .check input{width:16px;height:16px;accent-color:var(--accent);margin:0}
@@ -357,6 +380,7 @@ tr.locked .who .em{color:var(--muted);text-decoration:line-through}
 .av{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font-weight:700;font-size:13px;color:#fff;flex:none}
 td input[type=number]{width:62px;height:32px;padding:0 8px}
 td input[type=date]{width:148px;height:32px;padding:0 8px}
+td select{width:150px;height:32px;padding:0 8px}
 .dev{display:flex;align-items:center;gap:8px}
 .bar{width:44px;height:6px;border-radius:99px;background:var(--line);overflow:hidden}.bar i{display:block;height:100%;background:var(--accent);border-radius:99px}
 .bar.full i{background:var(--warn)}
@@ -445,20 +469,22 @@ dialog[open]{animation:pop .18s ease}
    <div><label for="cemail">Tên tài khoản</label><input id="cemail" type="text" maxlength="64" placeholder="vd. shop_linh" autocomplete="off" title="3 đến 64 ký tự: chữ không dấu, số, . _ - hoặc @ (email cũng được)"></div>
    <div><label for="cmax">Số máy tối đa</label><input id="cmax" type="number" min="1" max="100" value="1"></div>
    <div><label for="cexp">Hết hạn <span class="hint">(trống = vô thời hạn)</span></label><input id="cexp" type="date"></div>
+   <div><label for="cgrace">Dùng offline tối đa</label><select id="cgrace"></select></div>
    <div><button class="primary lg" id="ccreate" data-i="plus">Tạo khách + cấp mã</button></div>
   </div></div>
  </section>
 
  <section class="card">
   <div class="card-h">
-   <div><h2>Danh sách khách</h2><p><b>Ưu tiên</b>: câu TTS của tài khoản được tạo trước câu đang chờ của khách khác. Usage tính 7 ngày gần nhất.</p></div>
+   <div><h2>Danh sách khách</h2><p><b>Ưu tiên</b>: câu TTS của tài khoản được tạo trước câu đang chờ của khách khác. Usage tính 7 ngày gần nhất.<br>
+    <b>Offline tối đa</b>: Studio của khách vẫn dùng được bấy lâu khi không kết nối được server; quá hạn thì khóa đến khi có mạng lại (không cần mã mới). Khóa license hay gỡ máy chỉ có hiệu lực khi máy đó kết nối lại.</p></div>
    <span class="spacer"></span>
    <div class="search" data-i="search"><input id="csearch" type="search" placeholder="Tìm theo tên tài khoản…" aria-label="Tìm khách"></div>
    <button id="creload" class="icon" title="Làm mới" aria-label="Làm mới" data-i="refresh"></button>
   </div>
   <div class="table"><table>
-   <thead><tr><th>Khách hàng</th><th>Trạng thái</th><th>Máy / tối đa</th><th>Hết hạn</th><th>Ưu tiên</th><th>Usage 7 ngày</th><th style="text-align:right">Thao tác</th></tr></thead>
-   <tbody id="clist"><tr><td colspan="7" class="load"><span class="spin"></span>Đang tải…</td></tr></tbody>
+   <thead><tr><th>Khách hàng</th><th>Trạng thái</th><th>Máy / tối đa</th><th>Hết hạn</th><th>Offline tối đa</th><th>Ưu tiên</th><th>Usage 7 ngày</th><th style="text-align:right">Thao tác</th></tr></thead>
+   <tbody id="clist"><tr><td colspan="8" class="load"><span class="spin"></span>Đang tải…</td></tr></tbody>
   </table></div>
   <div id="cnone" hidden><div class="empty"><strong>Không có khách nào khớp</strong><span class="muted">Thử từ khóa khác.</span></div></div>
  </section>
@@ -600,6 +626,12 @@ function showKey(email,key){$("#keyemail").textContent=email;$("#keytext").textC
 const isoDate=iso=>{if(!iso)return"";const d=new Date(new Date(iso).getTime()+7*3600e3);return d.toISOString().slice(0,10)};
 function left(iso){if(!iso)return'<div class="sm muted">Vô thời hạn</div>';const d=Math.ceil((new Date(iso)-Date.now())/864e5);
  return d<0?`<div class="sm err">Quá hạn ${-d} ngày</div>`:`<div class="sm ${d<=7?"warn":"muted"}">Còn ${d} ngày</div>`}
+// Offline limit (hours; "" = until the license expiry date, sent as null).
+const GRACE=[[72,"3 ngày"],[168,"7 ngày"],[336,"14 ngày"],[720,"30 ngày"],["","Đến ngày hết hạn"]];
+function graceOptions(hours){const v=hours==null?"":hours;const list=GRACE.some(([h])=>h===v)?GRACE:[[v,v%24?`${v} giờ`:`${v/24} ngày`],...GRACE];
+ return list.map(([h,t])=>`<option value="${h}" ${h===v?"selected":""}>${t}</option>`).join("")}
+const graceValue=sel=>sel.value===""?null:Number(sel.value);
+$("#cgrace").innerHTML=graceOptions(72);
 function avatar(email){let h=0;for(const c of email)h=(h*31+c.charCodeAt(0))%360;return`<span class="av" style="background:hsl(${h} 55% 50%)">${esc((email[0]||"?").toUpperCase())}</span>`}
 function applyFilter(){const q=$("#csearch").value.trim().toLowerCase();let shown=0;
  $("#clist").querySelectorAll("tr[data-email]").forEach(r=>{const m=r.dataset.email.includes(q);r.hidden=!m;shown+=m});
@@ -611,27 +643,28 @@ async function loadCustomers(){const body=$("#clist");
   $("#s-ok").textContent=num(cs.filter(c=>c.status==="hợp lệ").length);$("#s-prio").textContent=num(cs.filter(c=>c.priority).length);
   const req=cs.reduce((s,c)=>s+c.usage.requests,0),chars=cs.reduce((s,c)=>s+c.usage.chars,0);
   $("#s-req").textContent=num(req);$("#s-req-sub").textContent=`Câu TTS 7 ngày · ${num(chars)} ký tự`;
-  if(!cs.length){body.innerHTML=`<tr><td colspan="7">${empty("users","Chưa có khách nào","Tạo khách đầu tiên bằng form phía trên.")}</td></tr>`;applyFilter();return}
+  if(!cs.length){body.innerHTML=`<tr><td colspan="8">${empty("users","Chưa có khách nào","Tạo khách đầu tiên bằng form phía trên.")}</td></tr>`;applyFilter();return}
   body.innerHTML=cs.map(c=>`<tr data-email="${esc(c.email)}" class="${c.enabled?"":"locked"}">
    <td><div class="who">${avatar(c.email)}<span class="em">${esc(c.email)}</span></div></td>
    <td><span class="badge ${c.status==="hợp lệ"?"ok":c.status==="hết hạn"?"warn":"err"}">${esc(c.status)}</span></td>
    <td><div class="dev"><span class="bar ${c.devices>=c.max_devices?"full":""}"><i style="width:${Math.min(100,c.devices/Math.max(1,c.max_devices)*100)}%"></i></span><b>${c.devices}</b><span class="muted">/</span><input class="cmax" type="number" min="1" max="100" value="${c.max_devices}" aria-label="Số máy tối đa"></div></td>
    <td><input class="cexp" type="date" value="${isoDate(c.expires_at)}" aria-label="Ngày hết hạn" title="${esc(c.expires_text)}">${left(c.expires_at)}</td>
+   <td><select class="cgrace" aria-label="Dùng offline tối đa" title="Studio vẫn dùng được bấy lâu khi không kết nối được server">${graceOptions(c.offline_grace_hours)}</select></td>
    <td><label class="switch"><input class="cprio" type="checkbox" ${c.priority?"checked":""}><span class="t"></span><span class="lb">${c.priority?"Có":"Không"}</span></label></td>
    <td><div><b>${num(c.usage.requests)}</b> câu</div><div class="sm muted">${num(c.usage.chars)} ký tự${c.usage.failures?` · <span class="err">${num(c.usage.failures)} lỗi</span>`:""}</div></td>
-   <td><div class="acts"><button class="csave" disabled title="Lưu số máy và ngày hết hạn">${I("check")}Lưu</button><button class="ckey icon" title="Cấp thêm mã kích hoạt" aria-label="Cấp mã">${I("key")}</button><button class="cdev icon" title="Xem các máy đã kích hoạt" aria-label="Máy">${I("monitor")}</button>
+   <td><div class="acts"><button class="csave" disabled title="Lưu số máy, ngày hết hạn và giới hạn offline">${I("check")}Lưu</button><button class="ckey icon" title="Cấp thêm mã kích hoạt" aria-label="Cấp mã">${I("key")}</button><button class="cdev icon" title="Xem các máy đã kích hoạt" aria-label="Máy">${I("monitor")}</button>
     <button class="clock icon ${c.enabled?"danger":"soft"}" data-lock="${c.enabled?1:0}" title="${c.enabled?"Khóa license":"Mở khóa license"}" aria-label="${c.enabled?"Khóa":"Mở khóa"}">${I(c.enabled?"lock":"unlock")}</button></div></td></tr>`).join("");
   applyFilter();
- }catch(e){body.innerHTML=`<tr><td colspan="7" style="padding:16px">${alertBox(e.message)}</td></tr>`}}
+ }catch(e){body.innerHTML=`<tr><td colspan="8" style="padding:16px">${alertBox(e.message)}</td></tr>`}}
 $("#ccreate").addEventListener("click",async()=>{const btn=$("#ccreate");btn.disabled=true;
- try{const r=await (await api("POST","/admin/api/customers",{username:$("#cemail").value.trim(),max_devices:Number($("#cmax").value||1),expires:$("#cexp").value||null})).json();
+ try{const r=await (await api("POST","/admin/api/customers",{username:$("#cemail").value.trim(),max_devices:Number($("#cmax").value||1),expires:$("#cexp").value||null,offline_grace_hours:graceValue($("#cgrace"))})).json();
   showKey(r.email,r.activation_key);cnotice(`Đã tạo khách ${r.email}.`,"ok");$("#cemail").value="";await loadCustomers()
  }catch(e){cnotice(e.message,"err")}finally{btn.disabled=false}});
-function markDirty(ev){if(!ev.target.matches(".cmax,.cexp"))return;const r=ev.target.closest("tr");r.classList.add("dirty");const s=r.querySelector(".csave");s.disabled=false;s.classList.add("primary")}
+function markDirty(ev){if(!ev.target.matches(".cmax,.cexp,.cgrace"))return;const r=ev.target.closest("tr");r.classList.add("dirty");const s=r.querySelector(".csave");s.disabled=false;s.classList.add("primary")}
 $("#clist").addEventListener("input",markDirty);
 $("#clist").addEventListener("click",async ev=>{const b=ev.target.closest("button");if(!b)return;const row=b.closest("tr");const email=row.dataset.email;
  b.disabled=true;try{
-  if(b.classList.contains("csave")){await api("PATCH",`/admin/api/customers/${enc(email)}`,{max_devices:Number(row.querySelector(".cmax").value),expires:row.querySelector(".cexp").value||null,priority:row.querySelector(".cprio").checked});cnotice(`Đã lưu ${email}.`,"ok");await loadCustomers()}
+  if(b.classList.contains("csave")){await api("PATCH",`/admin/api/customers/${enc(email)}`,{max_devices:Number(row.querySelector(".cmax").value),expires:row.querySelector(".cexp").value||null,offline_grace_hours:graceValue(row.querySelector(".cgrace")),priority:row.querySelector(".cprio").checked});cnotice(`Đã lưu ${email}.`,"ok");await loadCustomers()}
   if(b.classList.contains("ckey")){const r=await (await api("POST",`/admin/api/customers/${enc(email)}/keys`)).json();showKey(email,r.activation_key)}
   if(b.classList.contains("clock")){const lock=b.dataset.lock==="1";if(!lock||confirm(`Khóa license của ${email}? Studio của khách sẽ bị khóa ở lần kiểm tra tới (phiên đang LIVE vẫn chạy hết).`)){await api("PATCH",`/admin/api/customers/${enc(email)}`,{enabled:!lock});cnotice(`${lock?"Đã khóa":"Đã mở khóa"} ${email}.`,"ok");await loadCustomers()}}
   if(b.classList.contains("cdev"))await showDevices(email);

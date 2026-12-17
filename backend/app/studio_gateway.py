@@ -38,7 +38,6 @@ MAX_TEXT = 450
 MAX_AUDIO_BYTES = 10 * 1024 * 1024
 QUEUE_TIMEOUT = 60.0          # seconds a sentence may wait for the GPU gate
 REQUEST_BUDGET = 95.0         # Cloudflare cuts requests at 100 s
-GRACE_HOURS = 72
 AGENT_RATE = (120, 60.0)      # requests per agent per window (seconds)
 ACTIVATE_RATE = (10, 600.0)   # activation attempts per client IP per window
 
@@ -251,12 +250,14 @@ def check_rate(agent: dict) -> None:
 def license_(agent: dict = Depends(device)):
     check_rate(agent)
     with identity.db_open() as db:
-        row = db.execute("""SELECT u.email, l.expires_at, l.max_agents, a.hostname FROM registered_agents a
-            JOIN users u ON u.id=a.owner_id JOIN licenses l ON l.owner_id=a.owner_id WHERE a.id=?""",
-                         (agent["id"],)).fetchone()
+        row = db.execute("""SELECT u.email, l.expires_at, l.max_agents, l.offline_grace_hours, a.hostname
+            FROM registered_agents a JOIN users u ON u.id=a.owner_id JOIN licenses l ON l.owner_id=a.owner_id
+            WHERE a.id=?""", (agent["id"],)).fetchone()
+    # grace_hours: this customer's offline limit, set on the admin page (identity.grace_hours_for_client).
     return {"valid": True, "email": row["email"], "expires_at": row["expires_at"], "max_agents": row["max_agents"],
             "agent_id": agent["id"], "hostname": row["hostname"],
-            "server_time": datetime.now(timezone.utc).isoformat(), "grace_hours": GRACE_HOURS}
+            "server_time": datetime.now(timezone.utc).isoformat(),
+            "grace_hours": identity.grace_hours_for_client(row["offline_grace_hours"])}
 
 
 def _public_voice(profile: dict) -> dict | None:
