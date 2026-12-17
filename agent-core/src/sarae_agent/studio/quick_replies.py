@@ -10,7 +10,10 @@ ported from sarae-ai-live-studio phase1 ``autonomous/core/fast_replies.py``).
   gets the options still in stock) and the page price of the asked option, to the thousand, or a range.
 
 Every line starts with "Dạ, " and carries no name: the voice adds the viewer's name (viewer_name.py) and TikTok puts
-"@name" in the chat box. Anything else asked in the same comment leaves the whole comment to the AI.
+"@name" in the chat box. Anything else asked in the same comment leaves the whole comment to the AI, and so does a
+comment about another product (``about_another_product``: a cart / "mã" number, "lúc nãy", a kind of clothing, a fabric
+or a lineup product that is not the one on air): a fixed line would answer about the product on air.
+A line said lately is not said again (``used``): the AI answers that time, as in the source.
 """
 from __future__ import annotations
 
@@ -32,13 +35,17 @@ _STOCK = re.compile(
 _PROPERTY = re.compile(
     r"\b(?:(?:co|bi|hoi|vai|qua|it|day hay|ao|chat) mong\b|mong (?:khong|ko|k|hong|hem|qua|lam|vay|ha|hon)\b"
     r"|mong\s*\??$|xuyen thau|xuyen (?:khong|ko|k|hong)\b|bi xuyen|(?:co|bi) lo (?:khong|ko|k|hong|ao|noi|do|vong)"
-    r"|lo (?:noi y|ao lot|do lot|ao trong|vong)|co gian|dan hoi|(?:de|hay|bi) nhan\b|nhan nheo"
+    r"|lo (?:noi y|ao lot|do lot|ao trong|vong)|co gian|dan hoi|(?:de|hay|bi|co) nhan\b|nhan nheo"
+    r"|nhan (?:khong|ko|k|hong)\b"
     r"|(?:mac|bi|hoi|de|co) nong\b|nong (?:khong|ko|k|hong|qua|lam)\b|bi (?:bi|hap) nhiet)(?!\w)")
 _OTHER = re.compile(
     r"\b(?:chat (?:gi|lieu|vai|nao)|chat lieu|vai (?:gi|nao)|size nao|co size|co nhung size|may size|mau (?:gi|nao)"
-    r"|may mau|co mau|bao nhieu (?:kg|ky|can|cm|tuoi)|can nang|\d+\s*(?:kg|ky|cm|m\d)|cao \w+|phoi|mac (?:di|voi)"
-    r"|giat|ship|giao|doi tra|doi hang|tra hang|form|dang ao|dai (?:khong|ko|bao)|rong (?:khong|ko)|chuyen|cho xem"
-    r"|mau khac|san pham khac|thanh toan|cod)\b")
+    r"|may mau|co mau|bao nhieu (?:kg|ky|can|cm|tuoi)|can nang|\d+\s*(?:kg|ky|cm|m\d+)|\d?m\d+|cao \w+|phoi"
+    r"|mac (?:di|voi)|giat|ship|giao|doi tra|doi hang|tra hang|form|dang ao|dai (?:khong|ko|bao)|rong (?:khong|ko)"
+    r"|chuyen|cho xem|mau khac|san pham khac|thanh toan|cod"
+    # review 17 Dec: "em còn không biết chọn size gì", "còn hàng không, vải dày không" are not stock questions
+    r"|(?:size|sz|sai) (?:gi|may|nao|bao nhieu)|chon (?:size|sz|sai|mau)|(?:khong|ko|k|chua) biet"
+    r"|day (?:khong|ko|k|hong|hem|qua|lam|vay|hay|dan|ha)|(?:vai|chat|ao|hoi|co|bi|qua|it|du) day)\b")
 _SIZES = re.compile(r"\b(?:size|sz|con) (xs|s|m|l|xl|xxl|2xl|3xl)\b")
 _COLOR = re.compile(r"\bmau (\w+)")
 
@@ -51,22 +58,27 @@ def _nfc(text: str) -> str:
     return unicodedata.normalize("NFC", str(text or ""))
 
 
-def _pick(lines: Iterable[str], used: Iterable[str]) -> str:
-    """The first wording not said lately (the last one when all were)."""
-    lines = list(lines)
+def _pick(lines: Iterable[str], used: Iterable[str]) -> str | None:
+    """The first wording not said lately; None when every one was (the AI answers that time, as in the source)."""
     seen = {_key(u) for u in used if u}
-    return next((line for line in lines if _key(line) not in seen), lines[-1])
+    return next((line for line in lines if _key(line) not in seen), None)
 
 
 # --------------------------------------------------------------------------- the presenter is asked to move
 _HOST_ACTION = re.compile(
     r"\b(?:dung (?:xa|ra|lui|gan|len|day|lai|thang|nghieng)|lui (?:ra|lai|xa|ve|sau)|lui\s*$|ra xa|xa xa|xa ra"
-    r"|xoay(?: (?:lai|nguoi|ra|qua|sau|di|vong|ngang|nghieng))?|quay (?:lai|nguoi|ra sau|sau|ngang|nghieng|qua|1 vong)"
+    r"|xoay(?: (?:lai|nguoi|ra|qua|sau|di|vong|ngang|nghieng))?|quay (?:lung|nguoi|ra sau|sau|ngang|nghieng|1 vong)"
+    # "quay lại" is also "come back" ("em sẽ quay lại mua sau", "tối quay lại nha shop"): only a request to turn
+    r"|quay (?:lai|qua) (?:(?:cho )?(?:em |e |minh |m |tui |toi |chung em |ca nha |moi nguoi )?xem|di\s*$|di (?:chi|c|em|e|ban|shop|a)\b)"
     r"|nghieng (?:nguoi|qua)|di (?:lai|qua lai|vai buoc|thu|1 vong)|ngoi (?:xuong|thu)|cui (?:xuong|nguoi)"
     r"|gio tay|dang tay|keo (?:ao|quan|vay|khoa|cap|lung|tay)|ven (?:ao|quan|vay|tay)|xan (?:ong|tay|quan)"
     r"|keo\b.{0,20}\b(?:xuong|len|thap|cao))\b")
 _NOT_ONLY_ACTION = re.compile(r"\d|\b(?:mau|gio|sp|san pham|size|sz|sai|kg|ky|can nang|dai|ngan|chat|vai|gia|tien"
-                              r"|ship|bao nhieu|bn|con)\b")
+                              r"|ship|bao nhieu|bn|con"
+                              # review 17 Dec: coming back to buy, delivery, another garment ("giao ra xa được không",
+                              # "quay lại áo khoác", "tối quay lại nha shop")
+                              r"|mua|dat|chot|don|toi|mai|giao|gui|nhan hang|lan sau|hom sau|bua sau"
+                              r"|ao|quan|set|bo do|khoac|jean|so mi|croptop|polo|yem)\b")
 HOST_ACTION_LINES = ("Dạ, mình xem rõ dáng mặc trong video với hình ở giỏ hàng nha.",
                      "Dạ, dáng mặc mình xem trong video với hình ở giỏ hàng cho rõ nha.")
 
@@ -78,11 +90,130 @@ def host_action_request(text: str) -> bool:
     if not _HOST_ACTION.search(t):
         return False
     rest = _HOST_ACTION.sub(" ", t)
-    return not (_NOT_ONLY_ACTION.search(rest) or _PRICE.search(rest) or _STOCK.search(rest) or _PROPERTY.search(rest))
+    if _NOT_ONLY_ACTION.search(rest) or _PRICE.search(rest) or _STOCK.search(rest) or _PROPERTY.search(rest):
+        return False
+    # "váy" / "đầm" only with accents ("vậy", "đậm"), and not the one the request is about ("kéo váy xuống")
+    skirts = len(re.findall(r"(?<!\w)(?:váy|đầm)(?!\w)", _nfc(text).lower()))
+    return skirts <= sum(len(re.findall(r"\b(?:vay|dam)\b", m.group(0))) for m in _HOST_ACTION.finditer(t))
 
 
 def host_action_reply(text: str, used: Iterable[str] = ()) -> str | None:
     return _pick(HOST_ACTION_LINES, used) if host_action_request(text) else None
+
+
+# --------------------------------------------------------------------------- a comment about another product
+# Ported from sarae-ai-live-studio (autonomous/context.py product_ref_for / names_other_kind / names_other_material, and
+# loop.py at b8130c1: no instant line when the comment names another product). With a set on air, "đầm trắng giá bao
+# nhiêu", "giỏ 3 size M còn không", "quần jean đen còn ko", "cái áo trắng lúc nãy còn không" were answered about the set.
+# Studio products have no cart numbers or aliases here, so a number after "mẫu / mã / giỏ / sp" is always taken as
+# another product; the AI (MAU_KHAC, rule 11) answers it.
+_CART_NO = re.compile(r"\b(?:mau|ma|gio(?: hang)?|san pham|sp)\s*(?:so\s*)?\d{1,3}\b")
+# "lúc nãy", "hôm qua", "mẫu kia": a product shown before. Unaccented "luc nay" may be "lúc này" (now): taken as before.
+_EARLIER_ACCENTED = re.compile(r"(?<!\w)(?:lúc|hồi|khi|ban|bữa|vừa|mới) nãy(?!\w)")
+_EARLIER = re.compile(r"\b(?:hom (?:qua|truoc|kia)|bua (?:truoc|qua)|(?:mau|cai|set|bo|ao|quan) (?:kia|truoc|cu)"
+                      r"|vua (?:roi|nay)|live truoc|phien truoc)\b")
+# Kinds of clothing a viewer may say instead of a product (source _KINDS_ANY). "váy" / "đầm" only with accents:
+# unaccented they are "vậy" / "đậm".
+_KINDS_ANY = ("set", "bo do", "chan vay", "so mi", "ao khoac", "ao thun", "ao len", "croptop", "ao polo",
+              "quan short", "quan jean", "yem")
+_KINDS_ACCENTED = ("váy", "đầm")
+_KIND_SAME = ({"vay", "dam"}, {"set", "bo do", "do bo"})
+_NOT_TROUSERS = re.compile(r"\bquan (?:tam|trong|he|ly|sat|diem|niem|ao)\b")
+_ASKS_ABOUT = re.compile(r"\b(?:bao nhieu|bnhieu|bn|nhieu|nhiu|may|dai|ngan|gia|tien|size|sz|co|cm|phan|con|het)\b"
+                         r"|\?\s*$")
+# Common garment fabrics (source fabrics.py aliases). An alias with accents counts only in a comment typed with accents
+# ("bông" is not "bóng"); a comment typed without accents is matched folded ("ni", "lua" may then be other words:
+# the comment just goes to the AI).
+_FABRICS = {
+    "chiffon": ("tơ voan", "voan", "chiffon"), "cotton": ("cotton", "coton", "bông"),
+    "linen": ("linen", "lanh", "vải lanh"), "dui": ("đũi", "dui"), "satin": ("satin", "phi bóng", "lụa"),
+    "silk": ("tơ tằm", "lụa tơ tằm", "silk"), "polyester": ("polyester", "poly"), "cool_knit": ("thun lạnh",),
+    "rib_knit": ("thun gân", "vải gân", "len gân"), "spandex": ("spandex", "elastane", "thun", "lycra"),
+    "umi": ("umi",), "viscose": ("viscose", "rayon", "lụa lạnh"), "knit": ("len", "len tăm", "dệt kim", "knit"),
+    "fleece": ("nỉ", "nỉ bông", "fleece"), "khaki": ("kaki", "khaki"),
+    "denim": ("jean", "jeans", "denim", "vải bò", "quần bò"), "mesh": ("mesh", "lưới"), "lace": ("ren", "lace"),
+    "velvet": ("nhung", "velvet"), "tweed": ("tweed",),
+}
+
+
+def _words(text: str) -> str:
+    return " ".join(re.sub(r"[^\w\s]", " ", _nfc(text).lower()).split())
+
+
+def _typed_plain(text: str) -> bool:
+    low = _nfc(text).lower()
+    return _key(low) == " ".join(re.sub(r"[^\w\s]", " ", low).split())
+
+
+def _phrase(hay: str, needle: str) -> bool:
+    return bool(needle) and re.search(rf"(?<!\w){re.escape(needle)}(?!\w)", hay) is not None
+
+
+def _kinds_in(text: str) -> set[str]:
+    folded, low = _key(text), _words(text)
+    found = {k for k in _KINDS_ANY if _phrase(folded, k)}
+    found |= {_key(k) for k in _KINDS_ACCENTED if _phrase(low, k)}
+    if "chan vay" in found:
+        found.add("vay")
+    return found
+
+
+def _own_text(product: dict) -> str:
+    facts = product.get("facts") if isinstance(product.get("facts"), dict) else {}
+    return _key(f"{product.get('name') or ''} {product.get('category') or ''} {facts.get('material') or ''}")
+
+
+def _fabrics_in(text: str, *, plain: bool | None = None) -> set[str]:
+    """The fabrics a text names, longest alias first ("thun lạnh" is not also "thun")."""
+    plain = _typed_plain(text) if plain is None else plain
+    hay = _key(text) if plain else _words(text)
+    found: set[str] = set()
+    for alias, fid in sorted(((a, f) for f, names in _FABRICS.items() for a in names), key=lambda x: -len(x[0])):
+        accented = _key(alias) != alias
+        needle = alias if accented and not plain else _key(alias)
+        if _phrase(hay, needle):
+            found.add(fid)
+            hay = re.sub(rf"(?<!\w){re.escape(needle)}(?!\w)", " ", hay)
+    return found
+
+
+def _asks_about_trousers(text: str) -> bool:
+    """A question about trousers ("sz s quần dài bnhieu", "quan bn"): not "quan tâm", not "quán"."""
+    low, folded = _words(text), _key(text)
+    if not _typed_plain(text) and not _phrase(low, "quần"):
+        return False
+    if not re.search(r"\bquan\b", folded) or _NOT_TROUSERS.search(folded) or re.search(r"\bmac (?:voi|cung)\b", folded):
+        return False
+    return bool(_ASKS_ABOUT.search(folded))
+
+
+def about_another_product(text: str, product: dict | None, other_names: Iterable[str] = ()) -> bool:
+    """The comment is about a product other than ``product`` (the one on air): a cart / "mã" number, a product shown
+    before ("lúc nãy", "hôm qua", "mẫu kia"), a kind of clothing the product on air is not ("váy", "quần jean", "áo
+    khoác" with a set on air), a fabric it is not made of ("chất nỉ" with a voile shirt), trousers when it has none,
+    or the name of another product of the lineup (``other_names``). A fixed line would answer about the wrong one."""
+    t = _key(text)
+    if _CART_NO.search(t) or _EARLIER.search(t) or _EARLIER_ACCENTED.search(_words(text)):
+        return True
+    if _typed_plain(text) and re.search(r"\b(?:luc|hoi|khi|ban) nay\b", t):
+        return True
+    if not product:
+        return False
+    own = _own_text(product)
+    others = [n for n in (_key(n) for n in other_names if n) if len(n.split()) >= 2]
+    named = [n for n in [_key(product.get("name") or ""), *others] if n and _phrase(t, n)]
+    if named and max(named, key=len) != _key(product.get("name") or ""):
+        return True
+    asked = _kinds_in(text)
+    for same in _KIND_SAME:
+        if asked & same:
+            asked |= same
+    if asked and not any(_phrase(own, k) for k in asked):
+        return True
+    if _asks_about_trousers(text) and trousers_kind(product) is None:
+        return True
+    fabrics = _fabrics_in(text)
+    return bool(fabrics) and not fabrics & _fabrics_in(own, plain=True)
 
 
 # --------------------------------------------------------------------------- top and trousers in two sizes
@@ -113,7 +244,10 @@ def _has(folded: str, word: str) -> bool:
 
 
 def _variants(product: dict | None) -> list[dict]:
-    return [v for v in (product or {}).get("variants") or [] if isinstance(v, dict)]
+    """The synced options, colour and size as text (a page read may give a number: "38")."""
+    variants = (product or {}).get("variants") if isinstance(product, dict) else None
+    return [{**v, **{k: str(v[k]) for k in ("color", "size") if v.get(k) not in (None, "")}}
+            for v in variants or [] if isinstance(v, dict)] if isinstance(variants, list) else []
 
 
 def _sizes_known(product: dict) -> bool:
@@ -152,17 +286,18 @@ def sold_as_one_size_set(product: dict | None) -> bool | None:
     return not any(_has(label, part) for label in labels for part in _PARTS)
 
 
-def mixed_size_reply(text: str, product: dict | None) -> str | None:
-    if product is None or not mixed_size_question(text):
+def mixed_size_reply(text: str, product: dict | None, used: Iterable[str] = (),
+                     other_names: Iterable[str] = ()) -> str | None:
+    if product is None or not mixed_size_question(text) or about_another_product(text, product, other_names):
         return None
     whole = sold_as_one_size_set(product)
     if whole is None:
         return None
     if not whole:
-        return MIXED_CART_LINE
-    facts = product.get("facts") or {}
-    return (MIXED_SET_LINE.replace("cân nặng", "vòng eo")
-            if facts.get("size_by") == "waist" else MIXED_SET_LINE)
+        return _pick([MIXED_CART_LINE], used)
+    facts = product.get("facts") if isinstance(product.get("facts"), dict) else {}
+    return _pick([MIXED_SET_LINE.replace("cân nặng", "vòng eo")
+                  if facts.get("size_by") == "waist" else MIXED_SET_LINE], used)
 
 
 # --------------------------------------------------------------------------- colour x size options
@@ -191,7 +326,8 @@ def rounded_thousand(amount: int) -> int:
 
 
 def price_words(amount: int) -> str:
-    """199000 -> '199k', 1200000 -> '1tr2' (the seller's way; the voice reads it, the chat keeps it)."""
+    """199000 -> '199k', 1200000 -> '1tr2', 1250000 -> '1.250.000đ' (the seller's way, as the source's
+    format_price_display; the voice reads it, the chat keeps it)."""
     amount = rounded_thousand(amount)
     if amount >= 1_000_000:
         whole, rest = divmod(amount, 1_000_000)
@@ -199,6 +335,7 @@ def price_words(amount: int) -> str:
             return f"{whole}tr"
         if rest % 100_000 == 0:
             return f"{whole}tr{rest // 100_000}"
+        return f"{amount:,}đ".replace(",", ".")
     return f"{amount // 1000}k"
 
 
@@ -260,6 +397,33 @@ def _named_sizes(text: str, sizes: Iterable[str], colours: Iterable[str]) -> lis
     return found
 
 
+# Colour words a viewer may ask about. A comment typed with accents is read with them ("đen" is not "đến", "hồng" is
+# not "hông"); one typed without accents only by the words that cannot be anything else ("do", "hong", "be", "cam" can).
+_COLOUR_WORDS = ("đen", "trắng", "đỏ", "xanh", "vàng", "hồng", "tím", "nâu", "be", "kem", "xám", "ghi", "cam", "bạc",
+                 "rêu", "nude", "navy", "đô", "mận", "sữa", "ngà", "olive")
+_COLOUR_WORDS_PLAIN = ("den", "trang", "xanh", "vang", "tim", "nau", "kem", "xam", "reu", "nude", "navy", "olive")
+_SIZE_TOKEN = r"(?:xxs|xs|s|m|l|xl|xxl|xxxl|2xl|3xl|4xl|5xl)"
+_LONG_SIZE = re.compile(r"\b(xxs|xs|xl|xxl|xxxl|2xl|3xl|4xl|5xl)\b")
+
+
+def _unmatched_option(text: str, colours: list[str], sizes: list[str]) -> bool:
+    """A colour or size word in the comment that none of the named variant options is: "xl còn không" with no XL,
+    "vàng còn không" with no yellow, "xanh còn không" with only "xanh navy". The AI answers (it lists what there is)."""
+    plain = _typed_plain(text)
+    hay = _key(text) if plain else _words(text)
+    for c in sorted((str(c) for c in colours), key=len, reverse=True):
+        hay = re.sub(rf"(?<!\w){re.escape(_key(c) if plain else _words(c))}(?!\w)", " ", hay)
+    if any(_phrase(hay, w) for w in (_COLOUR_WORDS_PLAIN if plain else _COLOUR_WORDS)):
+        return True
+    t = _key(text)
+    asked = set(re.findall(rf"\b{_SIZE_WORD} ({_SIZE_TOKEN})\b", t)) | set(_LONG_SIZE.findall(t))
+    asked |= set(re.findall(rf"^({_SIZE_TOKEN}) (?:con|het|gia|bao|bn)\b", t))
+    for c in colours:
+        asked |= set(re.findall(rf"\b{re.escape(_key(str(c)))} ({_SIZE_TOKEN})\b", t))
+    named = {_size_key(str(s)) for s in sizes}
+    return any(a not in named and not any(a in k.split() for k in named) for a in asked)
+
+
 def _label(colours: list[str], sizes: list[str]) -> str:
     return " ".join(filter(None, [f"màu {_colour(colours[0])}" if colours else "",
                                   f"size {sizes[0]}" if sizes else ""]))
@@ -276,9 +440,9 @@ def _variant_question(text: str, product: dict) -> tuple[str, list[dict], list[s
     stock = bool(_STOCK.search(t))
     if price == stock:
         return None
-    colours = _named_colours(text, [v.get("color") for v in variants if v.get("color")])
-    sizes = _named_sizes(text, [v.get("size") for v in variants if v.get("size")], colours)
-    if len(colours) > 1 or len(sizes) > 1:
+    colours = _named_colours(text, [str(v["color"]) for v in variants if v.get("color")])
+    sizes = _named_sizes(text, [str(v["size"]) for v in variants if v.get("size")], colours)
+    if len(colours) > 1 or len(sizes) > 1 or _unmatched_option(text, colours, sizes):
         return None
     m = _COLOR.search(t)
     if m and not colours and m.group(1) not in ("nay", "kia", "nao", "gi", "khac"):
@@ -380,12 +544,14 @@ def _price_line(variants: list[dict], colours: list[str], sizes: list[str]) -> s
             .replace("{low}", price_words(prices[0])).replace("{high}", price_words(prices[-1])))
 
 
-def variant_reply(text: str, product: dict | None) -> tuple[str, str] | None:
+def variant_reply(text: str, product: dict | None, used: Iterable[str] = (),
+                  other_names: Iterable[str] = ()) -> tuple[str, str] | None:
     """('stock' | 'price', the line) for a comment asking only the stock or the price of a colour / size option of the
-    product on air, from its synced variants; None leaves the comment to the AI."""
+    product on air, from its synced variants; None leaves the comment to the AI (also a comment about another product,
+    or a line said lately: ``used``)."""
     asked = _variant_question(text, product) if product else None
-    if asked is None:
+    if asked is None or about_another_product(text, product, other_names):
         return None
     intent, variants, colours, sizes = asked
     line = _stock_line(variants, colours, sizes) if intent == "stock" else _price_line(variants, colours, sizes)
-    return (intent, line) if line else None
+    return (intent, line) if line and _pick([line], used) else None

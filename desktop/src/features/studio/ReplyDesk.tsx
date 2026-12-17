@@ -13,7 +13,7 @@ const stageInfo: Record<string, { label: string; tone: string }> = {
 }
 const deliveryLabels: Record<string, string> = {
   QUEUED: 'đã xếp hàng đọc', FAILED: 'lỗi', EXPIRED: 'quá hạn', SENDING: 'đang gửi…', CONFIRMED: 'đã hiện trên LIVE',
-  SUBMITTED: 'đã gửi', RATE_LIMITED: 'chờ giãn nhịp', DUPLICATE: 'trùng, không gửi',
+  SUBMITTED: 'đã gửi', RATE_LIMITED: 'chờ giãn nhịp', DUPLICATE: 'trùng, không gửi', CANCELLED: 'đã dừng gửi lại',
 }
 const voiceNames: Record<string, string> = { 'vi-VN-HoaiMyNeural': 'Hoài My (nữ)', 'vi-VN-NamMinhNeural': 'Nam Minh (nam)' }
 type VoiceOption = NonNullable<ReplyDeskStatus['voice_options']>[number]

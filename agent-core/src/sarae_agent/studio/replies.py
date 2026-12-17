@@ -32,7 +32,8 @@ from sarae_agent.errors import AgentError
 from .models import StudioError
 from .ai import product_brief
 from .knowledge import SHIP_FEE_REPLY, free_shipping_claim, load_shop, qa_match, shipping_fee_question
-from .quick_replies import host_action_reply, host_action_request, mixed_size_reply, variant_reply
+from .quick_replies import (about_another_product, host_action_reply, host_action_request, mixed_size_reply,
+                            variant_reply)
 from .speech import PriceReader
 from .viewer_name import keep_oi, names_viewer, soft_answer, speakable_name, vary_da
 from .voice_server import LocalVoiceServer, VOICE_ID
@@ -379,7 +380,8 @@ class ReplyDesk:
 
     def _public(self, entry: dict) -> dict:
         now = self._clock()
-        result = {key: value for key, value in entry.items() if key not in {"at", "auto_at"}}
+        result = {key: value for key, value in entry.items() if key not in {"at", "auto_at", "send_token", "retry_waiting",
+                                                                         "chat_posted"}}
         result["age_seconds"] = round(now - entry["at"])
         result["auto_in"] = max(0, round(entry["auto_at"] - now, 1)) if entry.get("auto_at") else None
         return result
@@ -563,6 +565,14 @@ class ReplyDesk:
                           "reason": "Q&A của shop: " + ", ".join(qa["keywords"]), "usage": None}
             elif (quick := self._quick(entry)) is not None:
                 result = quick
+            elif not self.ai.config()["config"]["enabled"]:
+                # Let through with the AI off for a fixed line that was then not said (said just before, or another
+                # product named): nothing to answer with, as for any other comment while the AI is off.
+                with self._lock:
+                    self._finish(entry, "skipped", "AI đang tắt.")
+                self._log(entry)
+                self._changed()
+                return
             else:
                 result = self.ai.reply(params, history=self._history_for(entry), others=self._others(entry["product_id"]),
                                        models=self._models_on_air(), smart_size=self.settings()["smart_size"])
@@ -594,12 +604,23 @@ class ReplyDesk:
 
     def _quick(self, entry: dict) -> dict | None:
         """The owner's fixed lines (quick_replies.py), no AI call: a request to the recorded presenter, top and
-        trousers in two sizes, the stock or price of a colour / size option."""
+        trousers in two sizes, the stock or price of a colour / size option. Never kills the reply: on any error the
+        AI answers."""
+        try:
+            return self._quick_line(entry)
+        except Exception:  # noqa: BLE001 - a parser slip on odd page data must never cost the viewer the AI's answer
+            log.warning("Quick reply failed; the AI answers this comment.", exc_info=True)
+            return None
+
+    def _quick_line(self, entry: dict) -> dict | None:
         def done(intent: str, reply: str, reason: str) -> dict:
             return {"intent": intent, "reply": reply, "needs_review": False, "reason": reason, "usage": None}
+        text = entry["comment"]
         with self._lock:
             used = [e["reply"] for e in list(self._entries)[:20] if e is not entry and e.get("reply")]
-        line = host_action_reply(entry["comment"], used)
+        if about_another_product(text, None):
+            return None              # "mẫu 2", "lúc nãy": another product, the AI answers about it
+        line = host_action_reply(text, used)
         if line:
             return done("OTHER", line, "Khách nhờ người trong video làm động tác: video quay sẵn, mời xem video và giỏ")
         if not entry["product_id"]:
@@ -608,15 +629,27 @@ class ReplyDesk:
             product = self.service.product_context(entry["product_id"])
         except StudioError:
             return None
-        line = mixed_size_reply(entry["comment"], product)
+        quick = None
+        line = mixed_size_reply(text, product, used)
         if line:
-            return done("ASK_SIZE", line, "Áo quần khác size: theo biến thể của mẫu")
-        variant = variant_reply(entry["comment"], product)
-        if variant:
+            quick = done("ASK_SIZE", line, "Áo quần khác size: theo biến thể của mẫu")
+        elif variant := variant_reply(text, product, used):
             intent, line = variant
-            return done("ASK_STOCK" if intent == "stock" else "ASK_PRICE", line,
-                        "Biến thể màu/size: " + ("còn hay hết" if intent == "stock" else "giá trang sản phẩm"))
-        return None
+            quick = done("ASK_STOCK" if intent == "stock" else "ASK_PRICE", line,
+                         "Biến thể màu/size: " + ("còn hay hết" if intent == "stock" else "giá trang sản phẩm"))
+        # Only for a line about to go out: does the comment name another product of the lineup by its name?
+        if quick and about_another_product(text, product, self._lineup_names(entry["product_id"])):
+            return None
+        return quick
+
+    def _lineup_names(self, product_id: str | None) -> list[str]:
+        try:
+            find = getattr(self.live, "_live_session", None)
+            session = find() if callable(find) else None
+            lineup = self.service.lineup((session or {}).get("video_ids") or [], exclude_id=product_id)
+            return [p.get("name") or "" for p in [*lineup["session"], *lineup["others"]]]
+        except Exception:  # noqa: BLE001 - names only refine the check; the kinds, fabrics and numbers still ran
+            return []
 
     def _settle(self, entry: dict, result: dict, settings: dict) -> bool:
         """Under the lock: an answered comment goes to review or to its automatic send. True when held for review."""
@@ -713,17 +746,38 @@ class ReplyDesk:
         self._log(entry)
         self._changed()
 
+    def _void_sends(self, entry: dict, reason: str | None = None) -> None:
+        """Under the lock: an operator action (edit, hold, dismiss, a new "Gửi") voids every chat retry still waiting
+        for this entry, so the old text is never posted after it (review 17 Dec 2026). ``reason``: shown on the card in
+        place of "chờ giãn nhịp" when a retry was waiting."""
+        entry["send_token"] = entry.get("send_token", 0) + 1
+        if reason and entry.get("retry_waiting"):
+            entry["comment_delivery"] = {"status": "CANCELLED", "mode": None, "error": reason}
+        entry["retry_waiting"] = False
+
     def _comment(self, entry: dict, text: str, *, manual: bool = False, attempt: int = 0,
-                 started: float | None = None) -> None:
+                 started: float | None = None, token: int | None = None) -> None:
         if self._closed:
             return
+        with self._lock:
+            if token is None:
+                token = entry.get("send_token", 0)
+            elif token != entry.get("send_token", 0) or entry["stage"] == "dismissed" or entry.get("chat_posted"):
+                return                # edited, held, dismissed, sent again or already posted since: this retry is void
+            if attempt:
+                entry["retry_waiting"] = False
         settings = self.settings()
         # Automatic: the comment's own age limit. Sent by the operator after review: a fresh window from the press, or
         # a reviewed answer would expire in the comment rate limit queue.
         started = (self._clock() if manual else entry["at"]) if started is None else started
         left = settings["max_age_seconds"] - (self._clock() - started)
         if left <= 0:
-            entry["comment_delivery"] = {"status": "EXPIRED", "error": "Bình luận đã quá hạn."}
+            with self._lock:
+                entry["comment_delivery"] = {"status": "EXPIRED", "error": "Bình luận đã quá hạn."}
+                if attempt:
+                    self.stats["failed"] += 1      # held back by the pace until too old: never posted
+            if attempt:
+                self._log(entry)
             self._changed()
             return
         with self._lock:
@@ -758,23 +812,34 @@ class ReplyDesk:
         # the answer is still fresh (live 11 Dec 2026: 3 answers to a viewer asking twice were never posted).
         retry = (result.get("status") == "RATE_LIMITED" and attempt < self.COMMENT_RETRIES
                  and left > self.COMMENT_RETRY_SECONDS + 1 and not self._closed)
+        status = result.get("status")
         with self._lock:
             if not busy:
                 self._comment_busy = False
-            # While a retry waits the card keeps RATE_LIMITED ("chờ giãn nhịp" in the app).
-            entry["comment_delivery"] = {"status": result.get("status"), "mode": result.get("mode"),
-                                         "error": result.get("error")}
+            # The operator acted while this send was on its way: the newer action owns the card, unless this one posted.
+            voided = token != entry.get("send_token", 0)
+            posted_before = bool(entry.get("chat_posted"))
+            if voided:
+                retry = False
+            if status == "DUPLICATE" and posted_before:
+                entry["comment_delivery"] = dict(entry["chat_posted"])   # pressed again after it was posted: kept
+            elif not voided or status in ("CONFIRMED", "SUBMITTED"):
+                # While a retry waits the card keeps RATE_LIMITED ("chờ giãn nhịp" in the app).
+                entry["comment_delivery"] = {"status": status, "mode": result.get("mode"), "error": result.get("error")}
+                entry["retry_waiting"] = retry
             if retry:
                 pass
-            elif result.get("status") in ("CONFIRMED", "SUBMITTED"):
+            elif status in ("CONFIRMED", "SUBMITTED"):
+                entry["chat_posted"] = dict(entry["comment_delivery"])
                 self.stats["commented"] += 1
                 if entry["stage"] in ("ready", "review"):
                     entry["stage"] = "done"
-            else:
+            elif not voided and not (status == "DUPLICATE" and posted_before):
                 self.stats["failed"] += 1
         if retry:
             self._later(self.COMMENT_RETRY_SECONDS,
-                        lambda: self._comment(entry, text, manual=manual, attempt=attempt + 1, started=started))
+                        lambda: self._comment(entry, text, manual=manual, attempt=attempt + 1, started=started,
+                                              token=token))
         else:
             self._log(entry)
         self._changed()
@@ -876,6 +941,7 @@ class ReplyDesk:
         with self._lock:
             if text != entry["reply"]:
                 entry["edited"] = True
+                self._void_sends(entry, "Đã dừng gửi lại: câu trả lời đã được sửa.")
             entry["reply"], entry["auto"], entry["auto_at"] = text, [], None
         return text
 
@@ -905,7 +971,10 @@ class ReplyDesk:
     def send_comment(self, params: dict) -> dict:
         with self._lock:
             entry = self._entry(params.get("id"))
-        self._comment(entry, self._text(entry, params), manual=True)
+        text = self._text(entry, params)
+        with self._lock:
+            self._void_sends(entry)            # a second "Gửi": the chain of the first press stops
+        self._comment(entry, text, manual=True)
         return {"entry": self._public(entry)}
 
     def cancel(self, params: dict) -> dict:
@@ -913,6 +982,7 @@ class ReplyDesk:
         with self._lock:
             entry = self._entry(params.get("id"))
             entry["auto"], entry["auto_at"] = [], None
+            self._void_sends(entry, "Đã dừng gửi lại: bạn đã giữ câu trả lời.")
         self._changed()
         return {"entry": self._public(entry)}
 
@@ -920,6 +990,7 @@ class ReplyDesk:
         with self._lock:
             entry = self._entry(params.get("id"))
             entry["auto"], entry["auto_at"] = [], None
+            self._void_sends(entry, "Đã dừng gửi lại: bạn đã bỏ qua câu này.")
             if entry["id"] in self._queue:
                 self._queue.remove(entry["id"])
             self._finish(entry, "dismissed", "Bạn đã bỏ qua.")
