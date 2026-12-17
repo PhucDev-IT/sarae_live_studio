@@ -22,8 +22,8 @@ from typing import Callable
 from urllib.parse import urlsplit
 
 from .knowledge import SETTING_KEY as SHOP_SETTING_KEY
-from .knowledge import (allowed_money, load_shop, shop_free_shipping_problems, shop_prompt_context, tidy_reply,
-                        validate_shop)
+from .knowledge import (allowed_money, load_shop, qa_prompt_context, shop_free_shipping_problems, shop_prompt_context,
+                        tidy_reply, validate_shop)
 from .models import StudioError
 from .sizing import advice_for
 from .service import StudioService
@@ -131,6 +131,13 @@ def product_prompt_context(product: dict | None) -> dict | None:
     context["hang_pre_order"] = bool(facts.get("pre_order"))
     if isinstance(context["thong_tin"], dict):
         context["thong_tin"] = {key: value for key, value in context["thong_tin"].items() if key != "pre_order"}
+    # The product's own ready answers (never a free-shipping one); prices written there count as known prices.
+    qa = product.get("qa")
+    qa = qa_prompt_context([item for item in qa if isinstance(item, dict) and isinstance(item.get("answer"), str)
+                            and isinstance(item.get("keywords"), list)]
+                           if isinstance(qa, list) else [])
+    if qa:
+        context["hoi_dap"] = qa
     variants = _variant_rows(product.get("variants"))
     if variants:
         # Price of what can be bought now; when every variant is out of stock, of all of them.
@@ -324,7 +331,9 @@ def reply_prompt(comment: str, username: str, product: dict | None, *, shop: dic
         "trước. Không lặp lại nguyên văn câu shop đã đáp. Câu cũ hỏi về mẫu khác thì không áp dữ kiện của mẫu đó cho PRODUCT.\n"
         "10. SHOP.chinh_sach là lời của chính shop (giao hàng, đổi trả, kiểm hàng, thanh toán): dùng như dữ kiện chắc chắn "
         "(trừ khách phàn nàn đơn chậm: làm theo 2c), "
-        "needs_review = false. SHOP.hoi_dap là câu trả lời mẫu của shop: khi khách hỏi đúng ý đó thì trả lời theo nội dung ấy.\n"
+        "needs_review = false. SHOP.hoi_dap là câu trả lời mẫu của shop: khi khách hỏi đúng ý đó thì trả lời theo nội dung ấy. "
+        "PRODUCT.hoi_dap là câu trả lời mẫu riêng của mẫu đang LIVE: khách hỏi đúng ý đó thì trả lời theo nội dung ấy; "
+        "cùng một ý mà PRODUCT.hoi_dap và SHOP.hoi_dap nói khác nhau thì theo PRODUCT.hoi_dap.\n"
         "10b. Khách CHƯA đặt hỏi bao lâu thì nhận hàng: 'đặt nào có', 'đặt bao giờ có', 'nào nhận được', 'mấy hôm có', "
         "'đặt miền nam/hà nội/sài gòn nào có', 'ship mấy ngày'. 'nào có' ở đây là BAO GIỜ CÓ HÀNG, không phải hỏi còn size "
         "hay màu nào. Trả lời thời gian giao theo SHOP (chinh_sach hoặc hoi_dap; khách nói vùng nào mà SHOP có thời gian "

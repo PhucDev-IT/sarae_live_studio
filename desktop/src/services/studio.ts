@@ -20,6 +20,8 @@ export interface Product {
   /** Shop read from the TikTok product page after a sync; null until read. */
   shop_name?: string | null
   facts: ProductFacts
+  /** Answers sent at once when a comment matches while this product is pinned on air; same shape as the shop Q&A. */
+  qa: ShopQA[]
   created_at: string
   updated_at: string
 }
@@ -475,19 +477,23 @@ async function subscribe(callback: (event: StudioEvent) => void): Promise<() => 
   return () => events.close()
 }
 
+const copyQA = (qa: ShopQA[]) => qa.map(item => ({ keywords: [...item.keywords], answer: item.answer }))
+/** An older Core sends products without per-product Q&A; treat that as none. */
+const withQA = (product: Product): Product => Array.isArray(product.qa) ? product : { ...product, qa: [] }
+
 export const studioClient = {
   request,
   getStatus: () => request<StudioStatus>('studio.status'),
-  listProducts: async () => (await request<{ products: Product[] }>('studio.products.list')).products,
+  listProducts: async () => (await request<{ products: Product[] }>('studio.products.list')).products.map(withQA),
   productDetail: async (id: string) => (await request<{ detail: ProductDetail | null }>('studio.products.detail', { id })).detail,
   readProductDetail: async (id: string) => (await request<{ detail: ProductDetail }>('studio.tiktok.detail', { id })).detail,
   analyzeProduct: (input: { id: string; text: string; images: string[] }) => request<ProductAnalysis>('studio.ai.product_analyze', input),
-  updateProductDescription: async (id: string, description: string) => (await request<{ product: Product }>('studio.products.update', { id, description })).product,
-  updateProduct: async (id: string, input: { description?: string; facts?: ProductFacts }) => (await request<{ product: Product }>('studio.products.update', { id, ...input })).product,
+  updateProductDescription: async (id: string, description: string) => withQA((await request<{ product: Product }>('studio.products.update', { id, description })).product),
+  updateProduct: async (id: string, input: { description?: string; facts?: ProductFacts; qa?: ShopQA[] }) => withQA((await request<{ product: Product }>('studio.products.update', { id, ...input, ...(input.qa ? { qa: copyQA(input.qa) } : {}) })).product),
   aiState: () => request<AIState>('studio.ai.config'),
   aiConfigure: (input: Partial<AIConfig>) => request<AIState>('studio.ai.configure', { ...input }),
   aiShop: () => request<ShopKnowledge>('studio.ai.shop'),
-  aiShopSave: (input: ShopKnowledge) => request<ShopKnowledge>('studio.ai.shop_save', { policies: { ...input.policies }, qa: input.qa.map(item => ({ keywords: [...item.keywords], answer: item.answer })) }),
+  aiShopSave: (input: ShopKnowledge) => request<ShopKnowledge>('studio.ai.shop_save', { policies: { ...input.policies }, qa: copyQA(input.qa) }),
   aiSetKey: (provider: AIProvider, apiKey: string) => request<AIState>('studio.ai.set_key', { provider, api_key: apiKey }),
   aiDeleteKey: (provider: AIProvider) => request<AIState>('studio.ai.delete_key', { provider }),
   aiTest: () => request<{ ok: boolean; usage: AIUsage; sample: string }>('studio.ai.test'),

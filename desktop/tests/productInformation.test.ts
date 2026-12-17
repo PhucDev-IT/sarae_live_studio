@@ -41,3 +41,12 @@ test('export round trips Vietnamese data and omits local session thumbnail token
   assert.equal(parsed.draft, true)
   assert.deepEqual(parsed.detail.colors, ['Trắng'])
 })
+
+test('export keeps per-product Q&A and merging AI facts leaves it to the caller', () => {
+  const qa = [{ keywords: ['chất vải', 'nóng không'], answer: 'Dạ vải cotton thoáng mát nha.' }]
+  const product = { id: 'two', name: 'Áo thun', description: '', facts: empty(), qa, thumbnail_url: null }
+  const parsed = JSON.parse(JSON.stringify(productExportData([product])))
+  assert.deepEqual(parsed.products[0].qa, qa)
+  const merged = mergeProductInformation('', empty(), 'Mới', { ...empty(), material: 'Cotton' }, false)
+  assert.deepEqual(Object.keys(merged).sort(), ['description', 'facts', 'warnings'])
+})
