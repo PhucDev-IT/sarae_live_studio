@@ -17,7 +17,7 @@ def test_legacy_chart_keeps_its_contract():
 
 @pytest.mark.parametrize("patch", [
     {"size_by": "other"}, {"size_by": "waist"},
-    {"size_by": "waist", "sizes": [{"size": "M", "waist_min": 60}]},
+    {"size_by": "waist", "sizes": [{"size": "S", "waist_max": 69}, {"size": "M", "bust_min": 80}]},
     {"sizes": [{"size": "M", "waist_min": 70, "waist_max": 60}]},
     {"sizes": [{"size": "M", "bust_min": True}]},
     {"sizes": [{"size": "M", "bust_max": 201}]},
@@ -25,6 +25,19 @@ def test_legacy_chart_keeps_its_contract():
 def test_invalid_waist_charts_are_rejected(patch):
     with pytest.raises(StudioError):
         product_facts(patch)
+
+
+def test_waist_mode_accepts_an_open_end():
+    # "eo dưới 70 S" (P031, live 15 Dec 2026): a row with only one end of the waist range
+    facts = product_facts({"size_by": "waist", "sizes": [{"size": "S", "waist_max": 69},
+                                                         {"size": "M", "waist_min": 70, "waist_max": 76},
+                                                         {"size": "L", "waist_min": 77}]})
+    assert facts["size_by"] == "waist"
+    assert facts["sizes"][0] == {"size": "S", "note": "", "weight_min": None, "weight_max": None, "height_min": None,
+                                 "height_max": None, "waist_max": 69}
+    from sarae_agent.studio.sizing import advice_for
+    assert advice_for("eo 65 mặc size gì", None, facts["sizes"], size_by="waist")["cau_mau"] == "Eo 65 thì size S nha."
+    assert advice_for("eo 80 mặc size gì", None, facts["sizes"], size_by="waist")["cau_mau"] == "Eo 80 thì size L nha."
 
 
 def test_saved_waist_chart_drives_advice_without_weight(studio):

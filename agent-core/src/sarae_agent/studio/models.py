@@ -210,8 +210,9 @@ def product_facts(value: object) -> dict:
     size_by = value.get("size_by", "weight")
     if size_by not in ("weight", "waist"):
         raise StudioError("VALIDATION_ERROR", "size_by must be weight or waist.", {"field": "size_by"})
-    if size_by == "waist" and (not clean_sizes or any(row.get("waist_min") is None or row.get("waist_max") is None for row in clean_sizes)):
-        raise StudioError("VALIDATION_ERROR", "Sizing by waist needs a waist range on every size row.", {"field": "sizes"})
+    # one end is enough for a row ("eo dưới 70" is S): the advisor reads an open end
+    if size_by == "waist" and (not clean_sizes or any(row.get("waist_min") is None and row.get("waist_max") is None for row in clean_sizes)):
+        raise StudioError("VALIDATION_ERROR", "Sizing by waist needs a waist on every size row.", {"field": "sizes"})
     colors = value.get("colors", [])
     if not isinstance(colors, list) or len(colors) > 20:
         raise StudioError("VALIDATION_ERROR", "colors must list at most 20 colors.", {"field": "colors"})
