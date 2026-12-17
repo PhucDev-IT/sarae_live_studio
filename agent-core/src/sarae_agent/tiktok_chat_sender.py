@@ -96,7 +96,7 @@ DEFAULT_SELECTORS: dict[str, list[str]] = {
         # a candidate counts only when it lists the viewer's @username: the Console's always-visible "Đề xuất" panel
         # (suggestionContainer, 14 Dec 2026) is never the @ popup
         "role=listbox", "[data-e2e*='mention' i]", "[class*='mention' i]",
-        "[class*='suggest' i]:not([class*='suggestionContainer' i])",
+        "[class*='suggest' i]:not([class*='suggestionContainer' i]):not([class*='suggestionContainer' i] *)",
     ],
     "mention_item": [
         "role=option", "[data-e2e*='mention-item' i]", "[class*='mention-item' i]", "[class*='suggest-item' i]",
