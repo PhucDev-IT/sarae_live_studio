@@ -96,3 +96,13 @@ def test_not_every_answer_opens_on_da():
 ])
 def test_the_ai_never_calls_the_viewer_itself(text, nickname, kept):
     assert drop_own_call(text, nickname) == kept
+
+
+# --- review 17 Dec 2026: a name that is also a word ---------------------------------------------------------------
+@pytest.mark.parametrize("name, answer", [("Mai", "Dạ, mai shop gửi đơn nha."), ("Hồng", "Dạ, mẫu này có màu hồng nha."),
+                                          ("Nhung", "Dạ, set này chất nhung mềm nha."),
+                                          ("An", "Dạ, chất vải an toàn cho da nha.")])
+def test_a_name_that_is_also_a_word_is_still_called(name, answer):
+    assert not names_viewer(answer, name)
+    assert name in soft_answer(answer, name)
+    assert names_viewer(f"{name} cho shop xin cân nặng nha.", name)

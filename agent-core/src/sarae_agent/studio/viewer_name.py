@@ -145,9 +145,18 @@ def _capital(text: str) -> str:
     return text[:1].upper() + text[1:]
 
 
+def _name_at(text: str, name: str | None) -> re.Match | None:
+    """Where the answer says this name, written as a name (``speakable_name`` gives it title-cased): "Mai" is a name,
+    "mai" (tomorrow), "màu hồng", "chất nhung", "an toàn" are words (review 17 Dec 2026)."""
+    if not name:
+        return None
+    return re.search(rf"(?<!\w){re.escape(unicodedata.normalize('NFC', name))}(?!\w)",
+                     unicodedata.normalize("NFC", text or ""))
+
+
 def names_viewer(text: str, name: str | None) -> bool:
     """The answer already says this name ("Phương cho em xin ...")."""
-    return bool(name) and bool(re.search(rf"(?<!\w){re.escape(name)}(?!\w)", text or "", re.IGNORECASE))
+    return _name_at(text, name) is not None
 
 
 def soft_answer(text: str, name: str, recent: list[str] | None = None) -> str:
@@ -156,7 +165,7 @@ def soft_answer(text: str, name: str, recent: list[str] | None = None) -> str:
     rest = _LEADING_DA.sub("", " ".join(str(text).split()))
     if not rest:
         return text
-    named = re.search(rf"\b{re.escape(name)}\b", rest, re.IGNORECASE)
+    named = _name_at(rest, name)
     words = rest.split()
     # "Mẫu này" -> "mẫu này" after the comma; a name or place ("Đà Nẵng") or "M" stays as written
     if (words[0][:1].isupper() and not words[0].isupper() and not (len(words) > 1 and words[1][:1].isupper())
