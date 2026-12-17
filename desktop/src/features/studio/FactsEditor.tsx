@@ -7,7 +7,12 @@ export const EXTRA_KEY = /^[a-z][a-z0-9_]{1,30}$/
 
 /** Client-side checks mirroring the core validator, so the operator sees the problem before saving. */
 export function factsProblem(facts: ProductFacts): string {
+  if (facts.size_by === 'waist' && (!facts.sizes.length || facts.sizes.some(row => row.waist_min == null || row.waist_max == null))) return 'Chọn size theo eo cần đủ khoảng vòng eo cho mỗi size.'
   for (const row of facts.sizes) {
+    for (const [min, max, label] of [['waist_min', 'waist_max', 'vòng eo'], ['bust_min', 'bust_max', 'vòng ngực']] as const) {
+      if (row[min] != null && row[max] != null && row[min]! > row[max]!) return `Size ${row.size}: ${label} "từ" lớn hơn "đến".`
+      for (const key of [min, max]) if (row[key] != null && (!Number.isFinite(row[key]) || row[key]! < 30 || row[key]! > 200)) return `Size ${row.size}: ${label} phải từ 30 đến 200 cm.`
+    }
     if (!row.size.trim()) return 'Mỗi dòng size cần có tên size (ví dụ S, M, 38).'
     if (row.weight_min !== null && row.weight_max !== null && row.weight_min > row.weight_max) return `Size ${row.size}: cân nặng "từ" lớn hơn "đến".`
     if (row.height_min !== null && row.height_max !== null && row.height_min > row.height_max) return `Size ${row.size}: chiều cao "từ" lớn hơn "đến".`
@@ -39,13 +44,15 @@ export function FactsEditor({ value, onChange, disabled }: { value: ProductFacts
 
   return <div className="studio-facts">
     <section>
-      <div className="studio-facts-heading"><Ruler size={16} /><strong>Bảng size</strong><span>AI chỉ gợi ý size khi cân nặng/chiều cao của khách nằm trong khoảng ở đây.</span></div>
+      <div className="studio-facts-heading"><Ruler size={16} /><strong>Bảng size</strong><span>Chọn size theo số đo đã xác nhận; chiều cao hỗ trợ tư vấn độ dài khi khách hỏi.</span></div>
+      <label className="studio-field">Chọn size theo<select value={value.size_by ?? 'weight'} disabled={disabled} onChange={event => set({ size_by: event.target.value as 'weight' | 'waist' })}><option value="weight">Cân nặng</option><option value="waist">Vòng eo (vải không co giãn)</option></select></label>
       {value.sizes.length ? <div className="studio-size-table" role="table" aria-label="Bảng size">
-        <div className="studio-size-row head" role="row"><span>Size</span><span>Cân nặng (kg)</span><span>Chiều cao (cm)</span><span>Ghi chú</span><span /></div>
+        <div className="studio-size-row head" role="row"><span>Size</span><span>Cân nặng (kg)</span><span>Chiều cao (cm)</span><span>Vòng eo (cm)</span><span>Vòng ngực (cm)</span><span>Ghi chú</span><span /></div>
         {value.sizes.map((row, index) => <div className="studio-size-row" role="row" key={index}>
           <input aria-label="Tên size" value={row.size} maxLength={10} disabled={disabled} placeholder="M" onChange={event => setRow(index, { size: event.target.value.toUpperCase() })} />
           <span className="studio-range"><input aria-label={`Cân nặng từ, size ${row.size}`} type="number" inputMode="decimal" value={row.weight_min ?? ''} disabled={disabled} placeholder="45" onChange={event => setRow(index, { weight_min: number(event.target.value) })} /><i>–</i><input aria-label={`Cân nặng đến, size ${row.size}`} type="number" inputMode="decimal" value={row.weight_max ?? ''} disabled={disabled} placeholder="55" onChange={event => setRow(index, { weight_max: number(event.target.value) })} /></span>
           <span className="studio-range"><input aria-label={`Chiều cao từ, size ${row.size}`} type="number" inputMode="decimal" value={row.height_min ?? ''} disabled={disabled} placeholder="150" onChange={event => setRow(index, { height_min: number(event.target.value) })} /><i>–</i><input aria-label={`Chiều cao đến, size ${row.size}`} type="number" inputMode="decimal" value={row.height_max ?? ''} disabled={disabled} placeholder="165" onChange={event => setRow(index, { height_max: number(event.target.value) })} /></span>
+          {(['waist', 'bust'] as const).map(measure => <span className="studio-range" key={measure}>{(['min', 'max'] as const).map((edge, i) => <span className="studio-range" key={edge}>{i > 0 && <i>-</i>}<input aria-label={`${measure === 'waist' ? 'Vòng eo' : 'Vòng ngực'} ${edge === 'min' ? 'từ' : 'đến'}, size ${row.size}`} type="number" inputMode="decimal" value={row[`${measure}_${edge}`] ?? ''} disabled={disabled} onChange={event => setRow(index, { [`${measure}_${edge}`]: number(event.target.value) })} /></span>)}</span>)}
           <input aria-label={`Ghi chú size ${row.size}`} value={row.note} maxLength={80} disabled={disabled} placeholder="Ôm vừa" onChange={event => setRow(index, { note: event.target.value })} />
           <button type="button" className="studio-button ghost icon-only danger" disabled={disabled} aria-label={`Xóa size ${row.size || index + 1}`} onClick={() => set({ sizes: value.sizes.filter((_, i) => i !== index) })}><X size={15} /></button>
         </div>)}

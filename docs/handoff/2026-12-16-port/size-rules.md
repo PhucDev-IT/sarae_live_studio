@@ -6,17 +6,17 @@ desktop FactsEditor.tsx / productInformation.ts / services/studio.ts).
 
 ## Status
 
-Step 1 (sizing.py + its tests) committed. Next: step 2 (models.py, ai.py).
+Step 1 (sizing.py + its tests) committed (40cb05d). Steps 2 and 3 implemented in the worktree; final verification below. Git metadata is read-only in this session, so the follow-up changes remain uncommitted.
 
 | Source commit | What | Status |
 |---|---|---|
 | be53d8c | weight required, height picks between two sizes, no size moved down | already present (target ca5edf6 / 52a1a0c / 4d470ff) |
-| b576feb | "kg53" unit-first weight; earlier weight used only for fit questions (asks_own_fit) | to port (size parts only; names = other agent) |
-| cf4bb87 | length said only when asked; height-only length question answered from chart heights; length of another size | to port |
-| b8130c1 | way out in its own sentence | to port (content only; chat-box fitting = other agent) |
-| 2619446 | kind way out by garment (lên lai / giày có đế / size dài hơn / hơi lửng tầm mắt cá / áo ngắn hơn) | to port |
+| b576feb | "kg53" unit-first weight; earlier weight used only for fit questions (asks_own_fit) | done (size parts only; names = reply agent) |
+| cf4bb87 | length said only when asked; height-only length question answered from chart heights; length of another size | done |
+| b8130c1 | way out in its own sentence | done (content only; chat-box fitting = reply agent) |
+| 2619446 | kind way out by garment (lên lai / giày có đế / size dài hơn / hơi lửng tầm mắt cá / áo ngắn hơn) | done |
 | d03e8bd, 810af0b | intermediate waist steps | folded into a24279f end state |
-| a24279f | per product size_by weight (default) / waist; waist+bust chart columns; notes | to port |
+| a24279f | per product size_by weight (default) / waist; waist+bust chart columns; notes | done |
 
 ## Design (target is AI-composed; source builds text in code)
 
@@ -63,3 +63,12 @@ questions, length way out by garment, height-only length, follow-ups, move reque
 2. models.py: waist/bust columns, size_by; ai.py: schema, analyze prompt, _size_facts, rule 5b, pass size_by/product.
 3. desktop: SizeRow fields, FactsEditor columns + "Chọn size theo", productInformation merge, test.
 4. Port tests (tests/test_studio_sizing.py) with the source's real comments; run suite; commit.
+
+## Follow-up implementation (16 Dec evening)
+
+- `models.py`: validate optional waist/bust min/max (30–200 cm), reject reversed/non-finite/boolean ranges; `size_by` accepts weight/waist. Waist mode requires a complete waist range for every row. Old facts stay byte-compatible in shape (optional fields stored only when set).
+- `ai.py`: extraction schema/prompt support waist/bust + size_by; context hides absent measurements. Pass product name/description and sizing mode to `advice_for`; prompt reads `cau_mau` verbatim and removes contradictory old one-sentence/no-hem-advice rules.
+- Desktop: selector for weight/waist, waist/bust chart inputs, range validation and horizontal chart scrolling. Information merge fills new cells without overwriting known data; detects inverted ranges and only switches to waist mode when the complete chart supports it.
+- New core contract tests: legacy compatibility, invalid waist charts, save/reload + waist-only viewer comment reaching the advisor. Desktop merge tests: waist/bust filling, incomplete/conflicting chart safety, explicit sizing mode preserved.
+- Desktop productInformation tests: 6 passed. Worktree TypeScript check needs dependencies: main node_modules exists but absent locally; creating a junction was rejected by the filesystem sandbox. Coordinator will typecheck the integrated copy.
+- Full branch suite stopped at coordinator request to avoid competing Chrome sessions; integrated full suite is running. Final targeted core verification (sizing + AI + size contract + product enrichment): 199 passed (3.30 s). No version bump, merge, push, or git metadata writes performed.
