@@ -32,6 +32,7 @@ DIRECT_REPLY, MENTION, NORMAL = "DIRECT_REPLY", "MENTION", "NORMAL"
 
 SELECTORS_FILE = "tiktok_chat_selectors.json"
 SAME_TEXT_WINDOW_SECONDS = 600.0  # same text to the same viewer once per 10 minutes
+BOX_LIMIT = 100  # the LIVE Console chat box takes 100 characters, even when it shows no maxlength (live 11 Dec 2026)
 UNVERIFIED_ACCOUNT = "Chưa xác minh được TikTok Account: mở LIVE Console và bấm Đồng bộ một lần"
 ACCOUNT_MISMATCH = "TikTok LIVE Console đang đăng nhập tài khoản khác với phiên LIVE"
 CONSOLE_CLOSED = "LIVE Console chưa mở"
@@ -62,6 +63,8 @@ DEFAULT_SELECTORS: dict[str, list[str]] = {
     ],
     "chat_list": [
         "[data-e2e*='chat-list' i]", "[data-e2e*='comment-list' i]", f"{_CHAT_PANEL}//*[@role='list']",
+        # LIVE Console since 14 Dec 2026: no arco list any more, the comments sit in the panel's scrolling area
+        f"{_CHAT_PANEL}//div[contains(@class, 'flex-grow') and contains(@class, 'overflow-y')]",
         "role=log", f"role=list[name=/{_LABEL_CHAT}/i]",
         "[class*='chat-list' i]", "[class*='comment-list' i]", "[class*='chatList' i]", "[class*='commentList' i]",
     ],
@@ -70,6 +73,7 @@ DEFAULT_SELECTORS: dict[str, list[str]] = {
         "role=listitem", ".arco-list-item",
         # LIVE Console comment: clickable box = [avatar + name] line, then the text line ("just joined" rows differ)
         "div.cursor-pointer:not([type]):has(> div > [data-tid='m4b_avatar']):has(> div.text-neutral-text1)",
+        "div:not([type]):has(> div > [data-tid='m4b_avatar']):has(> div[class*='text-neutral-text1'])",
         "[class*='message-item' i]", "[class*='comment-item' i]", "[class*='chat-item' i]",
     ],
     "row_text": [
@@ -89,7 +93,10 @@ DEFAULT_SELECTORS: dict[str, list[str]] = {
         "text=/^\\s*(Trả lời|Reply)\\s*$/i", "[data-e2e*='reply' i]", "[class*='reply' i]",
     ],
     "mention_list": [
-        "role=listbox", "[data-e2e*='mention' i]", "[class*='mention' i]", "[class*='suggest' i]",
+        # a candidate counts only when it lists the viewer's @username: the Console's always-visible "Đề xuất" panel
+        # (suggestionContainer, 14 Dec 2026) is never the @ popup
+        "role=listbox", "[data-e2e*='mention' i]", "[class*='mention' i]",
+        "[class*='suggest' i]:not([class*='suggestionContainer' i])",
     ],
     "mention_item": [
         "role=option", "[data-e2e*='mention-item' i]", "[class*='mention-item' i]", "[class*='suggest-item' i]",
@@ -256,24 +263,31 @@ def prefill_names(prefill: str, target: ChatTarget) -> bool:
     return bool(target.nickname) and shown == "@" + normalize(target.nickname)
 
 
+def units(text: str) -> int:
+    """Length as the browser counts it (UTF-16: an emoji is 2), which is what the box's limit counts."""
+    return len(text.encode("utf-16-le")) // 2
+
+
 def fit_comment(text: str, room: int) -> str:
-    """The answer cut to the chat box's room: whole sentences while they fit, else the first sentence cut at a word
-    with "…". Never a half word, never empty unless there is no room at all."""
+    """The answer cut to the chat box's room (browser units): whole sentences while they fit, else the first sentence
+    cut at a word with "…". Never a half word, never empty unless there is no room at all."""
     text = " ".join(text.split())
-    if len(text) <= room:
+    if units(text) <= room:
         return text
     if room < 2:
         return ""
     kept = ""
     for sentence in re.split(r"(?<=[.!?…])\s+", text):
         candidate = f"{kept} {sentence}".strip()
-        if len(candidate) > room:
+        if units(candidate) > room:
             break
         kept = candidate
     if kept:
         return kept
-    cut = text[:room - 1]
-    if " " in cut and not text[room - 1].isspace():
+    cut = text
+    while cut and units(cut) > room - 1:
+        cut = cut[:-1]
+    if " " in cut and not text[len(cut)].isspace():
         cut = cut.rsplit(" ", 1)[0]
     return cut.rstrip(" ,;:-") + "…"
 
@@ -553,31 +567,42 @@ class ChatSender:
         composer.click(timeout=2000)
         self._clear(composer)
         composer.press_sequentially("@" + username, delay=20, timeout=5000)
-        found: list = [None, None]
+        found: list = [None, "không hiện danh sách gợi ý @"]
 
         def suggestions() -> bool:
-            found[0], found[1] = self._find(page, "mention_list")
+            found[0], found[1] = self._mention_items(page, username)
             return found[0] is not None
-        reason = None
-        if not self._wait(page, self.wait_ms["mention"], suggestions):
-            reason = "không hiện danh sách gợi ý @"
-        else:
-            items, isel = self._find(found[0].first, "mention_item")
-            texts = [items.nth(i).inner_text(timeout=1000) for i in range(min(items.count(), 20))] if items else []
-            choice = pick_mention(texts, username)
-            if isinstance(choice, str):
-                reason = choice
-            else:
-                items.nth(choice).click(timeout=2000)
-                run.step("MENTION_PICKED", action=f"suggestion: {found[1]} >> {isel}")
-                return self._append(composer, request.text)
+        if self._wait(page, self.wait_ms["mention"], suggestions):
+            items, choice, action = found[0]
+            items.nth(choice).click(timeout=2000)
+            run.step("MENTION_PICKED", action=action)
+            return self._append(composer, request.text)
         self._clear(composer)  # a typed "@name" without a picked suggestion is not a mention
-        run.step("MENTION_SKIPPED", detail=reason + "; đã xoá bản nháp")
+        run.step("MENTION_SKIPPED", detail=found[1] + "; đã xoá bản nháp")
         return None
+
+    def _mention_items(self, page, username: str) -> tuple[tuple | None, str]:
+        """((items, index of the viewer, action), "") from the first visible suggestion list that holds exactly this
+        @username, else (None, why). A list without the username is skipped, not taken: another panel may match the
+        selectors (the LIVE Console's always-visible "Đề xuất" panel since 14 Dec 2026)."""
+        why = "không hiện danh sách gợi ý @"
+        for sel in self.selectors["mention_list"]:
+            try:
+                lists = page.locator(sel).filter(visible=True)
+                for n in range(min(lists.count(), 5)):
+                    items, isel = self._find(lists.nth(n), "mention_item")
+                    texts = [items.nth(i).inner_text(timeout=1000) for i in range(min(items.count(), 20))] if items else []
+                    choice = pick_mention(texts, username)
+                    if not isinstance(choice, str):
+                        return (items, choice, f"suggestion: {sel} >> {isel}"), ""
+                    why = choice
+            except Exception as exc:  # noqa: BLE001 - a bad candidate from the override file, or the list closed
+                log.debug("Selector mention_list (%s) lỗi: %s", sel, exc)
+        return None, why
 
     @staticmethod
     def _max_length(composer) -> int | None:
-        """The box's character limit (the LIVE Console's chat box takes 100), None when it has none."""
+        """The box's ``maxlength``, None when it shows none (the LIVE Console's box still takes only BOX_LIMIT)."""
         try:
             value = composer.get_attribute("maxlength", timeout=1000)
         except Exception:  # noqa: BLE001
@@ -585,9 +610,7 @@ class ChatSender:
         return int(value) if value and value.strip().isdigit() and int(value) > 0 else None
 
     def _fit(self, composer, text: str, used: int) -> str:
-        limit = self._max_length(composer)
-        if limit is None:
-            return text
+        limit = self._max_length(composer) or BOX_LIMIT
         fitted = fit_comment(text, limit - used)
         if not fitted:
             raise _Stop(f"Ô bình luận chỉ nhận {limit} ký tự; không còn chỗ cho câu trả lời")
@@ -599,7 +622,7 @@ class ChatSender:
         composer.press("End")
         current = self._value(composer)
         joiner = "" if not current or current.endswith((" ", " ")) else " "
-        text = self._fit(composer, text, len(current) + len(joiner))
+        text = self._fit(composer, text, units(current) + len(joiner))
         composer.press_sequentially(joiner + text, timeout=15000)
         if normalize(text) not in normalize(self._value(composer)):
             raise _Stop("Ô bình luận không nhận đủ nội dung đã gõ")
