@@ -147,6 +147,16 @@ def test_clock_moved_far_back_needs_a_fresh_check(make_account, gateway):
     assert account.check()["state"] == "active"  # a good check with the clock as it is now unlocks
 
 
+def test_tick_checks_at_once_after_the_clock_moved_back(make_account, gateway):
+    account = activated(make_account)
+    calls = len(gateway.requests)
+    make_account.clock.now -= 48 * HOUR  # next check was due 6 h after the old clock
+    assert account.status()["reason"] == "OFFLINE_GRACE_EXPIRED"
+    account.tick()
+    assert len(gateway.requests) == calls + 1
+    assert account.status()["state"] == "active"
+
+
 def test_offline_lock_message_names_the_limit_and_says_reconnect(make_account, gateway):
     account = activated(make_account)
     assert account.status()["grace_hours"] == 72

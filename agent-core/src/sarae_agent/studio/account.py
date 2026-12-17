@@ -504,7 +504,11 @@ class StudioAccount:
     def tick(self) -> None:
         """One step of the background loop: check when due, and tell the UI when the state changed by itself
         (grace window over, license date reached)."""
-        due = self.auth() is not None and self._clock() >= self._next_check
+        now = self._clock()
+        # A clock moved back (locks with CLOCK_BACK_MESSAGE) leaves _next_check far ahead: check now, so the app
+        # opens by itself as the message promises.
+        clock_back = self._last_attempt is not None and now < self._last_attempt - CLOCK_BACK_TOLERANCE
+        due = self.auth() is not None and (now >= self._next_check or clock_back)
         if due:
             try:
                 self.check()
