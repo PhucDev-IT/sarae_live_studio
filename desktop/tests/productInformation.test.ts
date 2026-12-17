@@ -43,12 +43,13 @@ test('export round trips Vietnamese data and omits local session thumbnail token
 })
 
 
-test('fills waist/bust ranges and uses waist mode only after every row has a complete range', () => {
+test('fills waist/bust ranges; a fill-only merge never switches how the product picks its size', () => {
   const incoming = { ...empty(), size_by: 'waist', sizes: [{ ...size(), waist_min: 64, waist_max: 70, bust_min: 80, bust_max: 88 }] }
   const result = mergeProductInformation('', { ...empty(), sizes: [size()] }, '', incoming, false)
-  assert.equal(result.facts.size_by, 'waist')
+  assert.equal(result.facts.size_by, undefined)
   assert.equal(result.facts.sizes[0].waist_min, 64)
   assert.equal(result.facts.sizes[0].bust_max, 88)
+  assert.equal(result.warnings.length, 1)
   const conflict = mergeProductInformation('', { ...empty(), sizes: [{ ...size(), waist_min: 75 }] }, '', incoming, false)
   assert.equal(conflict.facts.size_by, undefined)
   assert.equal(conflict.facts.sizes[0].waist_min, 75)
@@ -56,8 +57,26 @@ test('fills waist/bust ranges and uses waist mode only after every row has a com
   assert.equal(conflict.warnings.length, 2)
 })
 
-test('preserves an explicitly selected sizing method when filling information', () => {
-  const current = { ...empty(), size_by: 'weight', sizes: [{ ...size(), waist_min: 64, waist_max: 70 }] }
-  const result = mergeProductInformation('', current, '', { ...empty(), size_by: 'waist' }, false)
-  assert.equal(result.facts.size_by, 'weight')
+test('a product saved as sized by the weight (size_by not stored) stays so after a reload and a fill', () => {
+  // the core stores size_by only for the waist: a saved weight product comes back without it
+  const saved = { ...empty(), sizes: [{ ...size(45, 55), waist_min: 64, waist_max: 70 }] }
+  const reloaded = structuredClone(saved)
+  const result = mergeProductInformation('', reloaded, '', { ...empty(), size_by: 'waist', sizes: [{ ...size(), waist_min: 64, waist_max: 70 }] }, false)
+  assert.equal(result.facts.size_by, undefined)
+  const explicit = mergeProductInformation('', { ...empty(), size_by: 'weight', sizes: saved.sizes }, '', { ...empty(), size_by: 'waist' }, false)
+  assert.equal(explicit.facts.size_by, 'weight')
+})
+
+test('an explicit replace switches to the waist only when every size has one (one end is enough)', () => {
+  const rows = [{ ...size(), size: 'S', waist_max: 69 }, { ...size(), waist_min: 70, waist_max: 76 }]
+  const result = mergeProductInformation('', { ...empty(), sizes: [size(45, 55)] }, '', { ...empty(), size_by: 'waist', sizes: rows }, true)
+  assert.equal(result.facts.size_by, 'waist')
+  assert.deepEqual(result.warnings, [])
+  const missing = mergeProductInformation('', { ...empty(), sizes: [size(45, 55)] }, '', { ...empty(), size_by: 'waist', sizes: [size(45, 55)] }, true)
+  assert.equal(missing.facts.size_by, undefined)
+  assert.equal(missing.warnings.length, 1)
+  // a waist product whose chart is replaced by one without the waist keeps its choice and is told to fix the chart
+  const kept = mergeProductInformation('', { ...empty(), size_by: 'waist', sizes: rows }, '', { ...empty(), sizes: [size(45, 55)] }, true)
+  assert.equal(kept.facts.size_by, 'waist')
+  assert.equal(kept.warnings.length, 1)
 })

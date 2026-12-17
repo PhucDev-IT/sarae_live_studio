@@ -72,3 +72,30 @@ questions, length way out by garment, height-only length, follow-ups, move reque
 - New core contract tests: legacy compatibility, invalid waist charts, save/reload + waist-only viewer comment reaching the advisor. Desktop merge tests: waist/bust filling, incomplete/conflicting chart safety, explicit sizing mode preserved.
 - Desktop productInformation tests: 6 passed. Worktree TypeScript check needs dependencies: main node_modules exists but absent locally; creating a junction was rejected by the filesystem sandbox. Coordinator will typecheck the integrated copy.
 - Full branch suite stopped at coordinator request to avoid competing Chrome sessions; integrated full suite is running. Final targeted core verification (sizing + AI + size contract + product enrichment): 199 passed (3.30 s). No version bump, merge, push, or git metadata writes performed.
+
+## Review fixes (17 Dec)
+
+Branch `port/fix-sizing-1217` (off `port/integration-1216` 5717e83). Each finding probed first, then fixed with a
+regression test using the exact inputs (tests/test_studio_sizing.py "review fixes", test_studio_size_contract.py,
+desktop/tests/productInformation.test.ts).
+
+1. Weight hidden by a waist/bust/hip number before it ("eo 70 52kg", "v1 88 v2 70 52kg", "mông 90 52kg", "eo 70-52kg"…):
+   the circumference spans are blanked (offsets kept) before height/weight are read; "eo 52kg" is a weight. "eo 62
+   52kg" now answers like "52kg eo 62". A "170 60kg" pair is a height + weight, not a 170-60 weight range.
+2. Bare "hong/hông" (= "không") dropped from the hip words; "vòng hông" kept.
+3. size_by waist accepts a row with one end of the waist ("eo dưới 70" S): models.py, FactsEditor check,
+   productInformation (`hasWaistEverywhere`).
+4. Fill-only "Điền thông tin" never switches size_by (weight is not stored, so absent may be a saved choice); an explicit
+   replace switches to waist only when every size has a waist; nothing switches back to weight; warnings say why.
+5. product_analyze: AI size_by waist with a size lacking any waist -> keeps weight + warning (was AI_INVALID_RESULT).
+6. Prompt: rule 5 example "Mình 54kg mặc size M nha." ("vừa" only for fit questions); a measurement the chart lacks is
+   answered as the source does (reply_lane a24279f: advise by the weight, or ask the weight/height; no remark on it),
+   not "skip silently" and not the cart. Rule 5b now matches cau_mau for waist products (waist decides; weight only ->
+   size + ask waist; height only -> ask weight).
+7. Source guards for "m": one digit is a height next to a weight, alone only m4-m6 with no space and not after
+   size/sz/sai; "M7 có dài k" / "size m 5" read no height (no length claim; the AI asks). "M7 muốn mặc s dc k" now gets
+   no TU_VAN_SIZE (was ASK_WEIGHT) as in the source.
+8. "là vừa" only with a fit word (rộng/chật/vừa/kích/ôm) and no waist/bust note; "mặc L có được" -> "… size L nha."
+9. "1 mét 58 53kg" -> 1m58; "170 60kg" -> 1m70 60kg.
+10. "quần lưng cao" / "cạp lưng" / "quần lửng" are not length questions; "chất" (with accent) is not "chật"; "m có …"
+    (mình có) is not size M unless "M có dài/rộng…", and a size named with a size word wins ("m có size L" -> L).

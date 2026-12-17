@@ -244,10 +244,12 @@ def test_reply_prompt_sizes_by_weight_when_height_is_missing():
     # Weight alone is enough: no "need your height" and no operator review for it.
     assert "chỉ cho cân nặng" in rule and "không bắt hỏi chiều cao" in rule and "needs_review = false" in rule
     assert "ưu tiên cân nặng" in rule and "ngoài bảng size" in rule
-    # Out of range: one short line, no "ngoài bảng size / không cam kết" tail; in range: "Mình 54kg mặc size M vừa nha."
+    # Out of range: one short line, no "ngoài bảng size / không cam kết" tail; in range: "Mình 54kg mặc size M nha."
     # (the owner calls viewers "mình", never "bạn", 29 Nov)
     assert "Mẫu này có size đến 65kg thôi ạ." in rule and "KHÔNG thêm câu nào khác" in rule
-    assert "Mình 54kg mặc size M vừa nha." in rule
+    # owner 14 Dec 2026: "vừa" only answers a fit question
+    assert "Mình 54kg mặc size M nha." in rule and "chỉ nói 'vừa' khi khách hỏi" in rule
+    assert "vừa nha.'" not in rule
 
 
 def test_reply_prompt_sends_on_air_requests_to_review():
@@ -270,7 +272,8 @@ def test_a_weight_only_chart_hides_height_from_the_ai():
     assert facts["bang_size_chi_theo"] == ["cân nặng"] and facts["colors"] == ["Xanh than"]
     assert product["facts"]["sizes"][0]["height_min"] is None  # the stored product is untouched
     system, data = reply_prompt("1m60 48kg mặc size gì", "Lan", product)
-    assert "bỏ qua" in system and "KHÔNG nhắc tới" in system and "chưa xác định" in system
+    # a measurement the chart lacks (sarae-ai-live-studio): the weight answers, or the weight is asked; no remark on it
+    assert "KHÔNG nhận xét số đo đó" in system and "chưa xác định" in system and "xin cân nặng" in system
     assert "height" not in data and "bang_size_chi_theo" in data
     # A chart with both measures keeps both; no chart leaves facts alone.
     both = {"sizes": [{"size": "M", "weight_min": 40, "weight_max": 50, "height_min": 150, "height_max": 160}]}

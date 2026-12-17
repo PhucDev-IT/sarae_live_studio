@@ -1,13 +1,14 @@
 import { useState, type KeyboardEvent } from 'react'
 import { Plus, Ruler, X } from 'lucide-react'
 import type { ProductFacts, SizeRow } from '../../services/studio'
+import { hasWaistEverywhere } from './productInformation'
 
 const emptyRow: SizeRow = { size: '', weight_min: null, weight_max: null, height_min: null, height_max: null, note: '' }
 export const EXTRA_KEY = /^[a-z][a-z0-9_]{1,30}$/
 
 /** Client-side checks mirroring the core validator, so the operator sees the problem before saving. */
 export function factsProblem(facts: ProductFacts): string {
-  if (facts.size_by === 'waist' && (!facts.sizes.length || facts.sizes.some(row => row.waist_min == null || row.waist_max == null))) return 'Chọn size theo eo cần đủ khoảng vòng eo cho mỗi size.'
+  if (facts.size_by === 'waist' && !hasWaistEverywhere(facts.sizes)) return 'Chọn size theo eo cần vòng eo cho mỗi size (ít nhất "từ" hoặc "đến").'
   for (const row of facts.sizes) {
     for (const [min, max, label] of [['waist_min', 'waist_max', 'vòng eo'], ['bust_min', 'bust_max', 'vòng ngực']] as const) {
       if (row[min] != null && row[max] != null && row[min]! > row[max]!) return `Size ${row.size}: ${label} "từ" lớn hơn "đến".`
