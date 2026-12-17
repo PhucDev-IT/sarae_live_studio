@@ -1,4 +1,4 @@
 """Sarae Windows Agent Core: headless runtime driven by the desktop GUI over JSON Lines IPC."""
 
-__version__ = "0.4.3"
+__version__ = "0.4.4"
 IPC_PROTOCOL_VERSION = 1
