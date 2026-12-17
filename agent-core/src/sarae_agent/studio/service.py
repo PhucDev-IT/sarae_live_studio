@@ -289,7 +289,13 @@ class StudioService:
                 detail = json.loads(row["detail"]) if row["detail"] else {}
             except ValueError:
                 detail = {}
-            read_at = detail.get("read_at") if isinstance(detail, dict) else None
+            if not isinstance(detail, dict):
+                detail = {}
+            # A read belongs to the snapshot generation it was saved under (synced_at). The generation can be ahead
+            # of the real clock after a backward clock tick, so read_at alone would ask for the same page forever.
+            read_at = detail.get("read_at")
+            if detail.get("synced_at") == row["last_synced_at"]:
+                continue
             if not isinstance(read_at, str) or read_at < row["last_synced_at"]:
                 jobs.append({"id": row["id"], "tiktok_product_id": row["tiktok_product_id"]})
         return jobs
@@ -328,6 +334,18 @@ class StudioService:
         except ValueError:
             value = None
         return value if isinstance(value, dict) else dict(default)
+
+    def save_product_detail(self, product_id: str, detail: dict) -> dict:
+        """Store a product page read, stamped with the catalog snapshot generation it belongs to."""
+        with self._lock:
+            self._ensure_open()
+            row = self._storage.connection.execute(
+                "SELECT last_synced_at FROM products WHERE id = ?", (product_id,)).fetchone()
+            record = dict(detail)
+            if row is not None and row["last_synced_at"]:
+                record["synced_at"] = row["last_synced_at"]
+            self.set_setting("product_detail:" + product_id, record)
+            return record
 
     def set_setting(self, key: str, value: dict) -> None:
         with self._lock:

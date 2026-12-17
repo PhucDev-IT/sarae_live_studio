@@ -256,3 +256,20 @@ def test_empty_snapshot_hides_saved_products_from_catalog_and_detail_jobs(studio
     assert len(products(studio)) == 1
     assert studio.lineup([])["others"] == []
     assert studio.detail_jobs() == []
+
+
+def test_detail_read_after_backward_clock_is_not_asked_again(studio, monkeypatch):
+    # Clock 1 h fast at the first sync, then corrected: the second generation is bumped past the real clock,
+    # so a page read now has read_at < last_synced_at. It must still count as read (no endless re-read).
+    import sarae_agent.studio.service as service_module
+    monkeypatch.setattr(service_module, "timestamp", lambda: "2026-12-16T11:00:00.000000Z")
+    studio.import_tiktok_snapshot(ACCOUNT, [tiktok_row("Áo", product_id=805)])
+    monkeypatch.setattr(service_module, "timestamp", lambda: "2026-12-16T10:00:00.000000Z")
+    studio.import_tiktok_snapshot(ACCOUNT, [tiktok_row("Áo", product_id=805)])
+    [job] = studio.detail_jobs()
+    saved = studio.save_product_detail(job["id"], {"product_id": "805", "variants": [],
+                                                   "read_at": "2026-12-16T10:00:05.000000Z"})
+    assert saved["synced_at"] > saved["read_at"]
+    assert studio.detail_jobs() == []
+    studio.import_tiktok_snapshot(ACCOUNT, [tiktok_row("Áo", product_id=805)])
+    assert [j["id"] for j in studio.detail_jobs()] == [job["id"]]  # a new sync asks again
