@@ -98,9 +98,11 @@ def test_numbers_from_the_viewers_earlier_comment_count():
 
 def test_a_height_alone_asks_for_the_weight():
     # Live, 02/12: 'M7 muốn mặc s dc k' was answered 'Mình cao 1m70 mặc size L vừa nha.' from the height alone.
-    advice = advice_for("M7 muốn mặc s dc k", None, CHART)
+    advice = advice_for("M70 muốn mặc s dc k", None, CHART)
     assert advice == {"can_hoi_can_nang": True, "ly_do": "chỉ có chiều cao 1m70, cần cân nặng để tư vấn size",
                       "cau_mau": "Mình cho shop xin thêm cân nặng để shop tư vấn chính xác nha."}
+    # "M7" alone may be 1m70 or mẫu 7 (sarae-ai-live-studio): no height is read, so no size or length claim; the AI asks
+    assert advice_for("M7 muốn mặc s dc k", None, CHART) is None
     assert advice_for("1m65 e", None, CHART)["can_hoi_can_nang"] is True
     # PM 9 Dec 2026: the weight is required
     assert advice_for("m65 mặc được không", None, CHART)["can_hoi_can_nang"] is True
@@ -339,3 +341,66 @@ def test_waist_and_bust_are_read_apart_from_height_and_weight():
 def test_a_chart_without_the_waist_ignores_size_by_waist():
     by_weight = [{k: v for k, v in row.items() if not k.startswith("waist")} for row in P031]
     assert advice_for("58 kg eo 65", None, by_weight, size_by="waist")["cau_mau"] == "Mình 58kg mặc size M nha."
+
+
+# ---------------------------------------------------------------- review fixes (17 Dec 2026)
+WAIST_CHART = [{"size": "S", "weight_min": 40, "weight_max": 50, "height_min": 150, "height_max": 160, "waist_min": 60,
+                "waist_max": 66},
+               {"size": "M", "weight_min": 50, "weight_max": 57, "height_min": 155, "height_max": 165, "waist_min": 66,
+                "waist_max": 72},
+               {"size": "L", "weight_min": 57, "weight_max": 65, "height_min": 160, "height_max": 170, "waist_min": 72,
+                "waist_max": 78}]
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("eo 70 52kg", {"waist": 70, "weight": 52}), ("v2 70 52kg", {"waist": 70, "weight": 52}),
+    ("eo70 52kg ạ", {"waist": 70, "weight": 52}), ("eo 70 52c", {"waist": 70, "weight": 52}),
+    ("eo 70-52kg", {"waist": 70, "weight": 52}), ("ngực 85 eo 66 52kg", {"bust": 85, "waist": 66, "weight": 52}),
+    ("mông 90 52kg", {"hip": 90, "weight": 52}), ("v1 88 v2 70 52kg", {"bust": 88, "waist": 70, "weight": 52}),
+    ("52kg eo 70", {"waist": 70, "weight": 52}), ("eo 52kg", {"weight": 52}),
+    # bare "hong / hông" is the Southern "không", not the hip
+    ("có vừa hong 52kg ạ", {"weight": 52}), ("mặc vừa hông 50kg", {"weight": 50}), ("mặc S được hong 48kg", {"weight": 48}),
+    ("M hong 50kg", {"weight": 50}), ("vòng hông 90 52kg", {"hip": 90, "weight": 52}),
+    ("1 mét 58 53kg", {"height": 158, "weight": 53}), ("170 60kg", {"height": 170, "weight": 60}),
+    ("48 49kg", {"weight": 49}),
+    # "m7" / "size m 5" alone are not heights; next to a weight they are
+    ("M7 có dài k", {}), ("size m 5", {}), ("m7 52kg", {"height": 170, "weight": 52}), ("m5 mặc vừa k", {"height": 150}),
+])
+def test_review_measures_are_read_whatever_their_order(text, expected):
+    found = {key: value for key, value in parse_measures(text).items() if value is not None}
+    assert found == expected
+
+
+def test_a_waist_before_the_weight_gives_the_same_answer_as_after_it():
+    said = "Mình 52kg mặc size M nha. Eo nhỏ hơn thì mình bóp eo lại chút là vừa nha."
+    assert advice_for("eo 62 52kg", None, WAIST_CHART)["cau_mau"] == said
+    assert advice_for("52kg eo 62", None, WAIST_CHART)["cau_mau"] == said
+    assert advice_for("eo 70 52kg", None, WAIST_CHART)["cau_mau"] == "Mình 52kg mặc size M nha."
+
+
+def test_a_size_after_m_and_an_unclear_m_number_make_no_length_claim():
+    assert advice_for("M7 có dài k", None, WAIST_CHART) is None
+    assert advice_for("size m 5 có dài k", None, WAIST_CHART) is None
+
+
+def test_fits_is_said_only_for_a_fit_question_without_a_note():
+    assert advice_for("53kg ngực 100 mặc M được không", None, P031)["cau_mau"] == (
+        "Mình 53kg mặc size M nha. Phần ngực mặc sẽ ôm hơn chút nha.")
+    assert advice_for("45kg v1 90 có rộng không", None, P031)["cau_mau"] == (
+        "Mình 45kg mặc size S nha. Phần ngực mặc sẽ ôm hơn chút nha.")
+    assert advice_for("57kg m62 mặc L có được", None, CHART)["cau_mau"] == "Mình 57kg mặc size L nha."
+    assert advice_for("1m68 58kg size L có rộng không", None, P021)["cau_mau"] == "Mình 58kg mặc size L là vừa nha."
+    # "chất vải" is not "chật"
+    assert advice_for("58kg chất vải mặc size L sao", None, P021)["cau_mau"] == "Mình 58kg mặc size L nha."
+
+
+@pytest.mark.parametrize("text, asked", [("quần lưng cao không", False), ("quan lung cao ko", False),
+                                         ("có lửng không", True), ("co lung ko", True), ("có dài không", True)])
+def test_a_high_waist_is_not_a_length_question(text, asked):
+    assert asks_length(text) is asked
+
+
+@pytest.mark.parametrize("text, wanted", [("52kg m có size L không", "L"), ("m có 52kg mặc gì", None),
+                                          ("52kg M có dài không", "M"), ("52kg mặc S được không", "S")])
+def test_m_for_minh_is_not_size_m(text, wanted):
+    assert advice_for(text, None, CHART).get("size_khach_hoi") == wanted

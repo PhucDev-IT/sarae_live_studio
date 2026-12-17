@@ -31,10 +31,14 @@ _UNIT_FIRST = (
                r"(?!\d|[.,]\d|\s*(?:cm|k|tuổi|tuoi)(?![^\W\d_]))"),
     re.compile(r"(?:(?<=m\d)|(?<=m\d\d))kg(\d{2,3})(?:[.,](\d))?(?!\d|[.,]\d|\s*(?:cm|k|tuổi|tuoi)(?![^\W\d_]))"),
 )
-# body measures other than height and weight (read on the text without accents): "eo 73", "v2 70", "vòng 1 95"
-_OTHER = (("bust", re.compile(r"\b(?:vong\s*1|v1|vong\s*nguc|nguc)\s*(?:khoang\s*)?(\d{2,3})(?!\d|[.,]\d)")),
-          ("waist", re.compile(r"\b(?:vong\s*2|v2|vong\s*eo|eo)\s*(?:khoang\s*)?(\d{2,3})(?!\d|[.,]\d)")),
-          ("hip", re.compile(r"\b(?:vong\s*3|v3|vong\s*mong|mong|hong)\s*(?:khoang\s*)?(\d{2,3})(?!\d|[.,]\d)")))
+# body measures other than height and weight (read on the text without accents): "eo 73", "v2 70", "vòng 1 95". A
+# number with a weight unit is the weight ("eo 52kg"). Bare "hông" is the Southern "không" ("có vừa hong 52kg ạ"), not
+# the hip: only "vòng hông" is.
+_NOT_KG = r"(?!\s*(?:kg|ki|ky|kf|kq|can|c)(?![^\W\d_]))"
+_OTHER = (("bust", re.compile(r"\b(?:vong\s*1|v1|vong\s*nguc|nguc)\s*(?:khoang\s*)?(\d{2,3})(?!\d|[.,]\d)" + _NOT_KG)),
+          ("waist", re.compile(r"\b(?:vong\s*2|v2|vong\s*eo|eo)\s*(?:khoang\s*)?(\d{2,3})(?!\d|[.,]\d)" + _NOT_KG)),
+          ("hip", re.compile(r"\b(?:vong\s*3|v3|vong\s*mong|mong|vong\s*hong)\s*(?:khoang\s*)?(\d{2,3})(?!\d|[.,]\d)"
+                             + _NOT_KG)))
 
 # A comment (without accents) about the viewer's own size or fit, which her earlier weight / height answers: "vậy mặc
 # L được không", "size nào", "có chật không", "mặc có dài không". Questions about the fabric, colour, price, stock or
@@ -58,7 +62,8 @@ _NOT_FIT_Q = re.compile(
     rf"\b(?:vai|chat lieu|chat vai|chat luong|xuyen|co gian|phai mau|ra mau|gia|tien"
     rf"|con\s+(?:{_SIZE_WORD}|mau|hang|{_NO})|het\s+(?:{_SIZE_WORD}|hang)"
     rf"|dai\s*(?:bao nhieu|bn|bnhieu|may|nhieu|nhiu)|bao nhieu cm)\b")
-_ASKS_LENGTH = re.compile(r"\b(?:dai|ngan|coc|lut|lung)\b")
+# "lung" is "lửng"; "quần lưng cao" / "cạp lưng" (the waistband) and "quần lửng" (the garment) do not ask it
+_ASKS_LENGTH = re.compile(r"\b(?:dai|ngan|coc|lut)\b|(?<!quan )(?<!cap )\blung\b")
 # "Sai L rộng ko ci", "có bị rộng không ạ", "mặc vừa không" (lives 12/14 Dec 2026): the fit of the size the weight picks.
 # Owner: a weight inside that size's range is "vừa", nothing more ("hơi rộng" is never added).
 _ASKS_FIT = re.compile(r"\b(?:rong|chat|vua|kich|om)\b")
@@ -68,9 +73,11 @@ _ASKS_MOVE = re.compile(r"\b(?:lui|xoay|quay)\s*(?:ra|lai|sau|nguoi|di|xa|ngang)
                         r"|\bra\s+xa\b|\bcho\s+(?:(?:e|em|minh|chi|c|tui|toi)\s+)?xem\b")
 _GARMENT_LENGTH = re.compile(r"\b(?:quan|ao|vay|dam|tay|ong)\s+dai\s*(?:bao nhieu|bn|bnhieu|may|nhieu)\b")
 # the chart size the viewer asks about: "muốn mặc s dc k", "lấy M nha", "M có dài không", "S cao155 có bị dài quần"
-_ASKED_SIZE = re.compile(rf"\b(?:mac|lay|size|sz|sai|zai|siz)\s*({_SIZE_LABEL})\b(?!\s?\d)"
-                         rf"|\b({_SIZE_LABEL})\s+(?:so|duoc|dc|co|bi|thi|vua|rong|chat)\b"
-                         r"|^\s*(xxl|2xl|3xl|xl|xs|s|l)\s+(?=cao\s*\d)")
+# "m có 52kg", "m có size L không": that "m" is "mình", not size M; a size named with a size word wins
+_ASKED_SIZE = (re.compile(rf"\b(?:mac|lay|size|sz|sai|zai|siz)\s*({_SIZE_LABEL})\b(?!\s?\d)"),
+               re.compile(rf"\b({_SIZE_LABEL})\s+(?:so|duoc|dc|co|bi|thi|vua|rong|chat)\b"
+                          r"(?<!\bm co)|\bm\s+co\b(?!\s+(?:\d|size|sz|sai|cao|can|nang|eo|vong|nguc))"),
+               re.compile(r"^\s*(xxl|2xl|3xl|xl|xs|s|l)\s+(?=cao\s*\d)"))
 
 ASK_WEIGHT = "Mình cho shop xin thêm cân nặng để shop tư vấn chính xác nha."
 ASK_WAIST = " Mình cho shop xin thêm vòng eo để shop tư vấn chuẩn hơn nha."
@@ -99,7 +106,7 @@ def _unit_first(text: str) -> str:
 def parse_measures(text: str) -> dict:
     """Height (cm), weight (kg), waist, bust and hip (cm) written the way viewers type them. A number that is not
     clearly one of them is left alone."""
-    t = _unit_first(_fold(text))
+    t = re.sub(r"(?<!\d)1\s*m[eé]t\s*(\d{1,2})(?!\d)", r"1m\1", _unit_first(_fold(text)))   # "1 mét 58"
     plain = "".join(_base(ch) for ch in t)
     found: dict = {"height": None, "weight": None, "waist": None, "bust": None, "hip": None}
     spans: list[tuple[int, int]] = []
@@ -110,7 +117,11 @@ def parse_measures(text: str) -> dict:
             if found[kind] is None:
                 found[kind] = float(match.group(1))
             spans.append(match.span())
-    found["height"], found["weight"] = _height_weight(t, spans)
+    # the waist / bust / hip are blanked out (offsets kept), so "eo 70 52kg" never reads "70 52kg" as one weight and
+    # the answer does not depend on the order ("52kg eo 70")
+    for a, b in spans:
+        t = t[:a] + " " * (b - a) + t[b:]
+    found["height"], found["weight"] = _height_weight(t, [])
     return found
 
 
@@ -142,17 +153,24 @@ def _height_weight(t: str, spans: list[tuple[int, int]]) -> tuple[int | None, fl
     for match in re.finditer(r"(?:cao\s*(\d{3})(?!\d))|(?:(?<!\d)(\d{3})\s*cm)", t):
         if free(match):
             take_height(match, match.group(1) or match.group(2))
-    # m52, M6, M 55, -m55: 'm' then 1-2 digits that are not a weight ('size M 50kg' is a size and a weight)
-    for match in re.finditer(r"(?<![^\W\d_])m\s?(\d{1,2})(?![\d])(?!\s*" + _UNIT + ")", t):
+    # m52, M 55, -m55: 'm' then 2 digits that are not a weight ('size M 50kg' is a size and a weight). One digit is
+    # read next to a weight ('M6 50kg'); alone only m4-m6 typed with no space and not after a size word ('m5 mặc vừa
+    # k' is 1m50, PM 4 Dec 2026): 'M7 có dài k' may be 1m70 or mẫu 7, 'size m 5' is a size (sarae-ai-live-studio).
+    has_weight = bool(re.search(r"(?<!\d)\d{2,3}(?:[.,]\d)?\s*" + _UNIT + r"|(?:nặng|nang|năng)\s*\d{2}", t))
+    pattern = (r"(?<![^\W\d_])m\s?(\d{1,2})(?![\d])" if has_weight else
+               r"(?<![^\W\d_])m\s?([3-9]\d)(?![\d])|(?<![^\W\d_])(?<!size )(?<!sz )(?<!sai )m([4-6])(?![\w.,])")
+    for match in re.finditer(r"(?:" + pattern + r")(?!\s*" + _UNIT + ")", t):
         if free(match):
-            take_height(match, match.group(1))
-    # weight with a unit: 44kg, 45ki, 52 ky, 62 cân, 48 49kg (the larger), 55kf
+            take_height(match, match.group(1) or match.group(2))
+    # weight with a unit: 44kg, 45ki, 52 ky, 62 cân, 48 49kg (the larger), 55kf; "170 60kg" is a height and a weight
     for match in re.finditer(r"(?<!\d)(\d{2,3}(?:[.,]\d)?)\s*(?:-?\s*(\d{2,3})\s*)?" + _UNIT, t):
-        if free(match):
-            value = float((match.group(2) or match.group(1)).replace(",", "."))
+        first, second = float(match.group(1).replace(",", ".")), match.group(2)
+        span = match.span() if not second or 25 <= first <= float(second) else (match.start(2), match.end())
+        if all(span[1] <= a or span[0] >= b for a, b in spans):
+            value = float((second or match.group(1)).replace(",", "."))
             if weight is None and 25 <= value <= 150:
                 weight = value
-                spans.append(match.span())
+                spans.append(span)
     # nặng 57 / nang55
     if weight is None:
         match = re.search(r"(?:nặng|nang|năng)\s*(\d{2,3})(?!\d)", t)
@@ -175,8 +193,15 @@ def _height_weight(t: str, spans: list[tuple[int, int]]) -> tuple[int | None, fl
     return height, weight
 
 
+def _words(pattern: re.Pattern, text: str, *, not_said: tuple[str, ...]) -> bool:
+    """``pattern`` found in ``text`` without accents, except where the viewer typed one of ``not_said`` with its
+    accents ("lưng" is not "lửng", "chất" is not "chật")."""
+    folded = _fold(text)
+    return any(folded[m.start():m.end()] not in not_said for m in pattern.finditer(_plain(text)))
+
+
 def asks_length(text: str) -> bool:
-    return bool(_ASKS_LENGTH.search(_plain(text)))
+    return _words(_ASKS_LENGTH, text, not_said=("lưng",))
 
 
 def asks_own_fit(text: str) -> bool:
@@ -427,11 +452,12 @@ def _by_waist(rows: list[dict], height, weight, waist: float, bust, *, length: _
     return result
 
 
-def _size_line(result: dict, s: str, weight: float, *, fit_asked: bool = False) -> str:
+def _size_line(result: dict, s: str, weight: float, *, fit_asked: bool = False, notes: str = "") -> str:
     """'Mình 52kg mặc size M nha.'; asked whether it fits ('Sai L rộng ko', 'mặc L được không'): 'Mình 58kg mặc size L
     là vừa nha.'; another size asked: 'Mình 53kg mặc size M nha. Size L thì sẽ rộng hơn đó.' (lives 12/14 Dec 2026)."""
     verdict, wanted = result.get("so_voi_size_vua"), result.get("size_khach_hoi")
-    if verdict == "vua" or (fit_asked and not wanted):
+    if fit_asked and not notes and verdict in ("vua", None):
+        # owner 14 Dec 2026: "vừa" answers a fit question only, and not before a note that it is tight somewhere
         return f"Mình {_kg(weight)} mặc size {s} là vừa nha."
     line = f"Mình {_kg(weight)} mặc size {s} nha."
     if verdict in ("nho_hon", "lon_hon"):
@@ -539,7 +565,7 @@ def advise(sizes, height: float | None, weight: float | None, *, length_asked: b
     if move_asked and from_earlier:
         return None                  # only the size again: the AI answers the request to move (rule 6c)
     notes = _notes(row, waist, bust)
-    line = _size_line(result, s, weight, fit_asked=fit_asked) + notes
+    line = _size_line(result, s, weight, fit_asked=fit_asked, notes=notes) + notes
     if length_asked:
         if use_height:
             line += length.remark(s)
@@ -600,13 +626,14 @@ def advice_for(comment: str, history: list[dict] | None, sizes, *, size_by: str 
     plain = _plain(comment)
     return advise(sizes, height, weight, length_asked=length_asked, waist=waist, bust=bust, size_by=size_by,
                   asked=wanted, garment=garment, from_earlier=found["height"] is None and found["weight"] is None,
-                  fit_asked=bool(_ASKS_FIT.search(plain)), move_asked=bool(_ASKS_MOVE.search(plain)))
+                  fit_asked=_words(_ASKS_FIT, comment, not_said=("chất",)), move_asked=bool(_ASKS_MOVE.search(plain)))
 
 
 def asked_size(comment: str, rows: list[dict] | None) -> str | None:
     """The chart size the viewer asks about: 'muốn mặc s dc k', 'mặc L có được', 'lấy M nha', 'M có dài không'."""
-    match = _ASKED_SIZE.search(_plain(comment))
+    plain = _plain(comment)
+    match = next((m for m in (p.search(plain) for p in _ASKED_SIZE) if m), None)
     if not match or not rows:
         return None
-    label = next(g for g in match.groups() if g)
+    label = next((g for g in match.groups() if g), "m")      # the bare "m co" alternative has no group
     return next((row["size"] for row in rows if row["size"].casefold() == label), None)
