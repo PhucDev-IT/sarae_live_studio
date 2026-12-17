@@ -23,6 +23,7 @@ from sarae_agent.bundled import bundled_tool
 from .models import (EMPTY_FACTS, StudioError, identifier, identifier_list, presenter_fields, product_facts, short_text,
                      product_fields, tiktok_snapshot, timestamp)
 from .storage import StudioStorage, data_root
+from .knowledge import MAX_PRODUCT_QA, qa_free_shipping_problems, validate_qa
 from .chat_log import chat_csv, chat_filename
 from . import overlays as overlay_rules
 from .overlays import image_info
@@ -184,7 +185,7 @@ class StudioService:
             handlers = {
                 "studio.status": (self._status, set()),
                 "studio.products.list": (self._list_products, set()),
-                "studio.products.update": (self._update_product, {"id", "description", "facts"}),
+                "studio.products.update": (self._update_product, {"id", "description", "facts", "qa"}),
                 "studio.products.delete": (self._delete_product, {"id"}),
                 "studio.presenters.list": (self._list_presenters, set()),
                 "studio.presenters.create": (self._create_presenter, {"name", "description", "active", "height_cm", "weight_kg", "measurements"}),
@@ -246,20 +247,36 @@ class StudioService:
             product["facts"] = product_facts(json.loads(row["facts"] or "{}"))
         except (ValueError, StudioError):
             product["facts"] = json.loads(json.dumps(EMPTY_FACTS))
+        # The product's own ready answers; a row that cannot be read (or predates the column) has none.
+        try:
+            product["qa"] = validate_qa(json.loads(row["qa"] or "[]"), MAX_PRODUCT_QA)
+        except (IndexError, KeyError, TypeError, ValueError, StudioError):
+            product["qa"] = []
         return product
 
     def product_context(self, product_id: str) -> dict:
-        """The product as the AI may see it: TikTok fields, description and facts only."""
+        """The product as the AI may see it: TikTok fields, description, facts and its own Q&A only."""
         with self._lock:
             self._ensure_open()
             product = self._serialize_product(self._product(identifier(product_id, "product_id")))
             detail = self.get_setting("product_detail:" + product["id"], {})
         context = {key: product[key] for key in ("id", "name", "description", "price", "origin_price", "stock_num",
-                                                 "category", "facts")}
+                                                 "category", "facts", "qa")}
         # Variants read from the TikTok product page (colour, size, price, stock), only for this TikTok product.
         variants = detail.get("variants") if detail.get("product_id") == product.get("tiktok_product_id") else None
         context["variants"] = [v for v in variants if isinstance(v, dict)] if isinstance(variants, list) else []
         return context
+
+    def product_qa(self, product_id: str) -> list[dict]:
+        """One product's own ready answers, for the instant reply path (no variants or settings read); [] when none."""
+        with self._lock:
+            self._ensure_open()
+            row = self._storage.connection.execute("SELECT qa FROM products WHERE id = ?",
+                                                   (identifier(product_id, "product_id"),)).fetchone()
+        try:
+            return validate_qa(json.loads(row["qa"] or "[]"), MAX_PRODUCT_QA) if row else []
+        except (TypeError, ValueError, StudioError):
+            return []
 
     def models_on_air(self, media_id: str | None) -> list[dict]:
         """The presenters of the video on air as the AI may see them: name, body and the size worn in that video."""
@@ -353,7 +370,7 @@ class StudioService:
         return row
 
     def _update_product(self, params: dict) -> dict:
-        # Name, price, stock and image belong to TikTok; Studio owns the description and facts.
+        # Name, price, stock and image belong to TikTok; Studio owns the description, facts and the product's Q&A.
         product_id = identifier(params.get("id"))
         fields = {}
         if "description" in params:
@@ -361,8 +378,17 @@ class StudioService:
                                                    partial=True)["description"]
         if "facts" in params:
             fields["facts"] = json.dumps(product_facts(params["facts"]), ensure_ascii=False)
+        if "qa" in params:
+            qa = validate_qa(params["qa"], MAX_PRODUCT_QA)
+            problems = qa_free_shipping_problems(qa)
+            if problems:
+                # PM 9 Dec 2026, the same rule as the shop's Q&A (ai.shop_save): never a free-shipping promise.
+                raise StudioError("VALIDATION_ERROR", f"{', '.join(problems)}: không ghi freeship / miễn phí ship. "
+                                  "Ghi: 'Phí ship thì tùy tài khoản TikTok của mỗi người, có tài khoản được TikTok hỗ "
+                                  "trợ phí ship.'", {"field": "qa"})
+            fields["qa"] = json.dumps(qa, ensure_ascii=False)
         if not fields:
-            raise StudioError("VALIDATION_ERROR", "Provide the product description or facts to update.")
+            raise StudioError("VALIDATION_ERROR", "Provide the product description, facts or Q&A to update.")
         fields["updated_at"] = timestamp()
         with self._storage.transaction() as connection:
             self._product(product_id)

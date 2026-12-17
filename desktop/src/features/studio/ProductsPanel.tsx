@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
-import { CheckCircle2, Download, Film, LogIn, Package, Pencil, PlugZap, RefreshCw, Search, ShoppingBag, Sparkles, Trash2 } from 'lucide-react'
+import { CheckCircle2, Download, Film, LogIn, Package, Pencil, PlugZap, RefreshCw, Search, ShoppingBag, Sparkles, Trash2, Zap } from 'lucide-react'
 import { studioClient, type Media, type Product, type ProductFacts, type TikTokStatus } from '../../services/studio'
 import { FactsEditor, factsProblem } from './FactsEditor'
 import { ProductEnrichment, exportProducts } from './ProductEnrichment'
+import { MAX_KEYWORDS, QAEditor, qaDraft, qaFromDrafts, qaProblem, type QADraft } from './QAEditor'
 import { EmptyState, ErrorNotice, Modal, errorMessage } from './ui'
 
 type Props = {
@@ -16,6 +17,8 @@ const filters: { value: Filter; label: string }[] = [
 ]
 const money = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND', maximumFractionDigits: 0 })
 const emptyFacts: ProductFacts = { sizes: [], colors: [], material: '', shipping: '', notes: '', extras: {} }
+const MAX_PRODUCT_QA = 20
+type Tab = 'description' | 'facts' | 'qa'
 
 function factsCount(facts: ProductFacts | undefined): number {
   if (!facts) return 0
@@ -26,7 +29,7 @@ function factsCount(facts: ProductFacts | undefined): number {
 function aiInfo(product: Product): 'full' | 'partial' | 'none' {
   const described = !!product.description.trim()
   const detailed = factsCount(product.facts) > 0
-  return described && detailed ? 'full' : described || detailed ? 'partial' : 'none'
+  return described && detailed ? 'full' : described || detailed || product.qa.length ? 'partial' : 'none'
 }
 
 const collator = new Intl.Collator('vi', { sensitivity: 'base', numeric: true })
@@ -39,7 +42,8 @@ export function ProductsPanel({ products, media, tiktok, loading, disabled, onRe
   const [deleting, setDeleting] = useState<Product | null>(null)
   const [description, setDescription] = useState('')
   const [facts, setFacts] = useState<ProductFacts>(emptyFacts)
-  const [tab, setTab] = useState<'description' | 'facts'>('description')
+  const [qa, setQA] = useState<QADraft[]>([])
+  const [tab, setTab] = useState<Tab>('description')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const counts = useMemo(() => {
@@ -55,9 +59,10 @@ export function ProductsPanel({ products, media, tiktok, loading, disabled, onRe
   }, [products, query, filter, counts])
   const describedCount = products.filter(product => aiInfo(product) !== 'none').length
 
-  const openEditor = (product: Product, startTab: 'description' | 'facts' = 'description') => {
+  const openEditor = (product: Product, startTab: Tab = 'description') => {
     setDescription(product.description)
     setFacts(structuredClone(product.facts ?? emptyFacts))
+    setQA(product.qa.map(item => qaDraft(item)))
     setTab(startTab)
     setError('')
     setEditing(product)
@@ -68,10 +73,12 @@ export function ProductsPanel({ products, media, tiktok, loading, disabled, onRe
     const cleaned = { ...facts, extras: Object.fromEntries(Object.entries(facts.extras).filter(([key, text]) => key && text.trim())) }
     const problem = factsProblem(cleaned)
     if (problem) { setTab('facts'); setError(problem); return }
+    const qaIssue = qaProblem(qa, MAX_PRODUCT_QA)
+    if (qaIssue) { setTab('qa'); setError(qaIssue); return }
     setBusy(true)
     setError('')
     try {
-      await studioClient.updateProduct(editing.id, { description: description.trim(), facts: cleaned })
+      await studioClient.updateProduct(editing.id, { description: description.trim(), facts: cleaned, qa: qaFromDrafts(qa) })
       setEditing(null)
       onNotice('Đã lưu thông tin sản phẩm cho AI.')
       await onRefresh()
@@ -113,7 +120,7 @@ export function ProductsPanel({ products, media, tiktok, loading, disabled, onRe
             <td>{(() => {
               const info = aiInfo(product)
               if (info === 'none') return <button className="studio-button ghost studio-inline-action" disabled={disabled} onClick={() => openEditor(product)}><Sparkles size={14} />Thêm thông tin</button>
-              if (info === 'full') return <span className="studio-tag success">Đầy đủ · {factsCount(product.facts)} dữ kiện</span>
+              if (info === 'full') return <span className="studio-tag success">Đầy đủ · {factsCount(product.facts)} dữ kiện{product.qa.length ? ` · ${product.qa.length} hỏi đáp` : ''}</span>
               return <button className="studio-tag honey studio-tag-button" disabled={disabled} title="Bổ sung phần còn thiếu" onClick={() => openEditor(product, product.description.trim() ? 'facts' : 'description')}>{product.description.trim() ? 'Thiếu thông tin chi tiết' : 'Thiếu mô tả'}</button>
             })()}</td>
             <td><button className="studio-button ghost studio-video-link" onClick={() => onOpenMedia(product.id)}><Film size={15} />{videoCount} video</button></td>
@@ -123,16 +130,22 @@ export function ProductsPanel({ products, media, tiktok, loading, disabled, onRe
     </section>
     {editing && <Modal title="Thông tin sản phẩm cho AI" onClose={() => { if (!busy) setEditing(null) }} wide><form className="studio-form" onSubmit={event => void save(event)}>
       <div className="studio-product-summary"><ProductThumb product={editing} large /><div><strong>{editing.name}</strong><span><PriceCell product={editing} /> · <StockTag stock={editing.stock_num} plain /></span><small>{editing.source === 'tiktok' ? 'Tên, giá, tồn kho và ảnh được cập nhật mỗi lần đồng bộ TikTok.' : 'Sản phẩm tạo tay trước đây, không được đồng bộ.'}</small></div></div>
-      <ProductEnrichment key={editing.id} product={editing} description={description} facts={facts} busy={busy} disabled={disabled} onBusy={setBusy} onApply={(nextDescription, nextFacts) => { setDescription(nextDescription); setFacts(nextFacts) }} />
+      <ProductEnrichment key={editing.id} product={editing} description={description} facts={facts} qa={qaFromDrafts(qa)} busy={busy} disabled={disabled} onBusy={setBusy} onApply={(nextDescription, nextFacts) => { setDescription(nextDescription); setFacts(nextFacts) }} />
       <div className="studio-tabs" role="tablist" aria-label="Thông tin sản phẩm">
         <button type="button" role="tab" aria-selected={tab === 'description'} className={tab === 'description' ? 'active' : ''} onClick={() => setTab('description')}>Mô tả tư vấn</button>
         <button type="button" role="tab" aria-selected={tab === 'facts'} className={tab === 'facts' ? 'active' : ''} onClick={() => setTab('facts')}>Thông tin chi tiết{factsCount(facts) ? <small>{factsCount(facts)}</small> : null}</button>
+        <button type="button" role="tab" aria-selected={tab === 'qa'} className={tab === 'qa' ? 'active' : ''} onClick={() => setTab('qa')}>Hỏi đáp riêng{qa.length ? <small>{qa.length}</small> : null}</button>
       </div>
       <div role="tabpanel" hidden={tab !== 'description'}>
         <label className="studio-field">Mô tả & lời tư vấn<textarea data-autofocus autoFocus rows={9} maxLength={10000} value={description} disabled={busy} placeholder={'Điểm nổi bật, cách phối đồ, đối tượng phù hợp…\nAI chỉ khẳng định những gì có ở đây, trong thông tin chi tiết và trên TikTok.'} onChange={event => setDescription(event.target.value)} /></label>
         <p className="studio-field-hint">{description.length.toLocaleString('vi-VN')}/10.000 ký tự</p>
       </div>
       <div role="tabpanel" hidden={tab !== 'facts'}><FactsEditor value={facts} onChange={setFacts} disabled={busy} /></div>
+      <div role="tabpanel" className="studio-qa-panel" hidden={tab !== 'qa'}>
+        <div className="studio-facts-heading"><strong>Hỏi đáp riêng của sản phẩm</strong><span>{qa.length}/{MAX_PRODUCT_QA} câu · tối đa {MAX_KEYWORDS} từ khóa mỗi câu, cách nhau bằng dấu phẩy.</span></div>
+        <div className="studio-callout"><Zap size={16} /><span>Dùng khi bình luận hỏi đúng ý này lúc sản phẩm đang được ghim trên LIVE: trả lời ngay bằng câu ở đây, không chờ AI. Câu đúng cho mọi sản phẩm thì để ở trang Kiến thức shop.</span></div>
+        <QAEditor items={qa} onChange={setQA} max={MAX_PRODUCT_QA} disabled={busy} keywordPlaceholder="chất vải, nóng không" answerPlaceholder="Dạ vải cotton thoáng mát, mặc mùa hè không bị nóng nha." />
+      </div>
       {error && <ErrorNotice message={error} />}
       {disabled && <ErrorNotice message="Studio Core đang mất kết nối. Kết nối lại trước khi lưu." />}
       <div className="studio-form-actions"><button type="button" className="studio-button" disabled={busy} onClick={() => setEditing(null)}>Hủy</button><button className="studio-button primary" disabled={busy || disabled}>{busy ? 'Đang lưu…' : 'Lưu thông tin'}</button></div>
