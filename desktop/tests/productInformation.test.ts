@@ -80,3 +80,12 @@ test('an explicit replace switches to the waist only when every size has one (on
   assert.equal(kept.facts.size_by, 'waist')
   assert.equal(kept.warnings.length, 1)
 })
+
+test('export keeps per-product Q&A and merging AI facts leaves it to the caller', () => {
+  const qa = [{ keywords: ['chất vải', 'nóng không'], answer: 'Dạ vải cotton thoáng mát nha.' }]
+  const product = { id: 'two', name: 'Áo thun', description: '', facts: empty(), qa, thumbnail_url: null }
+  const parsed = JSON.parse(JSON.stringify(productExportData([product])))
+  assert.deepEqual(parsed.products[0].qa, qa)
+  const merged = mergeProductInformation('', empty(), 'Mới', { ...empty(), material: 'Cotton' }, false)
+  assert.deepEqual(Object.keys(merged).sort(), ['description', 'facts', 'warnings'])
+})

@@ -20,6 +20,8 @@ POLICY_LABELS = {"shipping": "giao hàng, phí ship", "returns": "đổi trả",
                  "payment": "thanh toán", "other": "khác"}
 DEFAULT = {"policies": {field: "" for field in POLICY_FIELDS}, "qa": []}
 MAX_POLICY, MAX_QA, MAX_ANSWER, MAX_KEYWORDS = 600, 60, 300, 6
+# One product's own Q&A (shown in its "Thông tin sản phẩm cho AI" modal): a short list on top of the shop's.
+MAX_PRODUCT_QA = 20
 # A matched Q&A answers the whole comment, so only short comments take the instant path.
 QA_MAX_WORDS = 12
 
@@ -44,9 +46,14 @@ def validate_shop(params: dict) -> dict:
             raise StudioError("VALIDATION_ERROR", f"Chính sách {POLICY_LABELS[field]} tối đa {MAX_POLICY} ký tự.",
                               {"field": f"policies.{field}"})
         clean_policies[field] = " ".join(value.split())
-    qa = params.get("qa", [])
-    if not isinstance(qa, list) or len(qa) > MAX_QA:
-        raise StudioError("VALIDATION_ERROR", f"Tối đa {MAX_QA} câu Q&A.", {"field": "qa"})
+    return {"policies": clean_policies, "qa": validate_qa(params.get("qa", []), MAX_QA)}
+
+
+def validate_qa(qa, limit: int) -> list[dict]:
+    """Ready answers, the same shape for the shop (MAX_QA) and for one product (MAX_PRODUCT_QA): keywords 1..6, each
+    at most 40 characters, repeated keywords (same folded words) kept once; an answer of 1..300 characters."""
+    if not isinstance(qa, list) or len(qa) > limit:
+        raise StudioError("VALIDATION_ERROR", f"Tối đa {limit} câu Q&A.", {"field": "qa"})
     clean_qa = []
     for index, item in enumerate(qa):
         if not isinstance(item, dict) or set(item) - {"keywords", "answer"}:
@@ -65,7 +72,7 @@ def validate_shop(params: dict) -> dict:
             if fold(word) not in {fold(w) for w in words}:
                 words.append(word)
         clean_qa.append({"keywords": words, "answer": " ".join(answer.split())})
-    return {"policies": clean_policies, "qa": clean_qa}
+    return clean_qa
 
 
 def load_shop(service) -> dict:
@@ -144,11 +151,16 @@ def shop_prompt_context(shop: dict) -> dict | None:
     # A free-shipping promise saved before the rule (PM 9 Dec 2026) is never given to the AI as a fact.
     policies = {POLICY_LABELS[field]: kept for field, value in shop["policies"].items()
                 if value and (kept := without_free_shipping(value))}
-    qa = [{"tu_khoa": item["keywords"], "tra_loi": item["answer"]} for item in shop["qa"]
-          if not free_shipping_claim(item["answer"])]
+    qa = qa_prompt_context(shop["qa"])
     if not policies and not qa:
         return None
     return {"chinh_sach": policies or None, "hoi_dap": qa or None}
+
+
+def qa_prompt_context(qa: list[dict]) -> list[dict]:
+    """Ready answers as the AI reads them (shop's or one product's); a free-shipping answer is never among them."""
+    return [{"tu_khoa": item["keywords"], "tra_loi": item["answer"]} for item in qa
+            if not free_shipping_claim(item["answer"])]
 
 
 # --- light check ---------------------------------------------------------------------------
@@ -289,8 +301,12 @@ def shop_free_shipping_problems(shop: dict) -> list[str]:
     """Where a saved shop promises free shipping: refused on save, with the wording to use instead."""
     where = [f"Chính sách {POLICY_LABELS[field]}" for field, value in shop["policies"].items()
              if value and free_shipping_claim(value)]
-    where += [f"Câu Q&A {index + 1}" for index, item in enumerate(shop["qa"]) if free_shipping_claim(item["answer"])]
-    return where
+    return where + qa_free_shipping_problems(shop["qa"])
+
+
+def qa_free_shipping_problems(qa: list[dict]) -> list[str]:
+    """The Q&A entries (shop's or one product's) whose answer promises free shipping: refused on save."""
+    return [f"Câu Q&A {index + 1}" for index, item in enumerate(qa) if free_shipping_claim(item["answer"])]
 
 
 _SHIP_TAIL = r"(?: (?:la|het|thi|vay|v|tinh|mat|ra|sao))*(?: (?:bao nhieu|bn|bnh|bnhieu)(?: tien)?)?"

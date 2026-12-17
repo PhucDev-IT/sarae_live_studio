@@ -212,6 +212,10 @@ MIGRATIONS = (
         )""",
         "CREATE INDEX live_comments_session ON live_comments(session_id, id)",
     )),
+    # Each product's own ready answers ([{keywords, answer}], the shape of the shop's Q&A, knowledge.validate_qa).
+    (12, (
+        "ALTER TABLE products ADD COLUMN qa TEXT NOT NULL DEFAULT '[]'",
+    )),
 )
 
 

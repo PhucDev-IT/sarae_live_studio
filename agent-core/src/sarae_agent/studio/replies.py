@@ -408,6 +408,22 @@ class ReplyDesk:
         except Exception:  # noqa: BLE001 - no context is better than a failed reply
             return None
 
+    def _product_qa(self, product_id: str | None) -> list[dict]:
+        """The ready answers of the product pinned on air. Only that product's: another product's Q&A never answers
+        a comment at once. Any error reading them means none (a reply is better than a crash)."""
+        if not product_id:
+            return []
+        try:
+            return self.service.product_qa(product_id)
+        except Exception:  # noqa: BLE001 - the shop's Q&A or the AI still answers
+            log.warning("Could not read the Q&A of the product on air.", exc_info=True)
+            return []
+
+    def _has_ready_answer(self, text: str) -> bool:
+        """With the AI off, a comment is still taken when the pinned product's or the shop's Q&A answers it."""
+        return bool(qa_match(text, self._product_qa(self._product_on_air()))
+                    or qa_match(text, load_shop(self.service)["qa"]))
+
     def _models_on_air(self) -> list[dict] | None:
         """Presenters of the video on air (height, weight, size worn) for "chị cao bao nhiêu, mặc size gì"."""
         current = getattr(self.live, "current_media_id", None)
@@ -496,7 +512,7 @@ class ReplyDesk:
                 self._finish(entry, "skipped", "Chỉ là biểu tượng hoặc ký tự lặp.")
             elif not settings["answer_all"] and is_small_talk(text):
                 self._finish(entry, "skipped", "Chỉ là lời khen, chào hoặc cảm ơn.")
-            elif (not self.ai.config()["config"]["enabled"] and not qa_match(text, load_shop(self.service)["qa"])
+            elif (not self.ai.config()["config"]["enabled"] and not self._has_ready_answer(text)
                   and not host_action_request(text)):
                 self._finish(entry, "skipped", "AI đang tắt.")
             else:
@@ -552,6 +568,10 @@ class ReplyDesk:
             params = {"comment": entry["comment"], "username": entry["nickname"] or entry["username"]}
             if entry["product_id"]:
                 params["product_id"] = entry["product_id"]
+            # The pinned product's own Q&A first, then the shop's: "chất gì" has its answer on the product.
+            product_qa = qa_match(entry["comment"], self._product_qa(entry["product_id"]))
+            if product_qa and free_shipping_claim(product_qa["answer"]):
+                product_qa = None     # never a free-shipping promise (PM 9 Dec 2026), however it got saved
             qa = qa_match(entry["comment"], load_shop(self.service)["qa"])
             if qa and free_shipping_claim(qa["answer"]):
                 qa = None             # a free-shipping promise saved before the rule (PM 9 Dec 2026): never said
@@ -559,6 +579,10 @@ class ReplyDesk:
                 # PM 9 Dec 2026: never free shipping; the fee depends on the viewer's TikTok account. No AI call.
                 result = {"intent": "ASK_SHIPPING", "reply": SHIP_FEE_REPLY, "needs_review": False,
                           "reason": "Phí ship: tùy tài khoản TikTok", "usage": None}
+            elif product_qa:
+                # The pinned product's own ready answer: sent at once, no AI call, no review.
+                result = {"intent": "GENERAL", "reply": product_qa["answer"], "needs_review": False,
+                          "reason": "Q&A sản phẩm: " + ", ".join(product_qa["keywords"]), "usage": None}
             elif qa:
                 # The shop's own ready answer: sent at once, no AI call, no review.
                 result = {"intent": "GENERAL", "reply": qa["answer"], "needs_review": False,

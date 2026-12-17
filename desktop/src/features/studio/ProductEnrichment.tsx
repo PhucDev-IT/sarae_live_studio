@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Download, ImagePlus, RefreshCw, Sparkles, X } from 'lucide-react'
-import { studioClient, type Product, type ProductAnalysis, type ProductDetail, type ProductFacts } from '../../services/studio'
+import { studioClient, type Product, type ProductAnalysis, type ProductDetail, type ProductFacts, type ShopQA } from '../../services/studio'
 import { ErrorNotice, errorMessage } from './ui'
 import { mergeProductInformation, productExportData } from './productInformation'
 
@@ -55,8 +55,9 @@ async function readImage(file: File): Promise<string> {
   } finally { bitmap.close() }
 }
 
-export function ProductEnrichment({ product, description, facts, busy, disabled, onBusy, onApply }: {
-  product: Product; description: string; facts: ProductFacts; busy: boolean; disabled: boolean
+export function ProductEnrichment({ product, description, facts, qa, busy, disabled, onBusy, onApply }: {
+  /** `qa` is the unsaved draft, only so Xuất JSON matches what is on screen; AI fill never changes it. */
+  product: Product; description: string; facts: ProductFacts; qa?: ShopQA[]; busy: boolean; disabled: boolean
   onBusy: (busy: boolean) => void; onApply: (description: string, facts: ProductFacts) => void
 }) {
   const [detail, setDetail] = useState<ProductDetail | null>(null)
@@ -115,7 +116,7 @@ export function ProductEnrichment({ product, description, facts, busy, disabled,
 
   return <section className="studio-enrichment" aria-label="Lấy chi tiết và tự điền bằng AI">
     <div className="studio-enrichment-heading"><div><strong>Lấy chi tiết & tự điền bằng AI</strong><p>Đọc mô tả, màu, size và ảnh bảng size từ TikTok; hoặc thêm nguồn bên dưới.</p></div>
-      <button type="button" className="studio-button" disabled={busy} onClick={() => exportProducts([{ ...product, description, facts }], { draft: true, detail, analysis, merge_warnings: mergeWarnings, source_text: text, uploaded_images: images.map(image => image.name) })}><Download size={15} />Xuất JSON</button></div>
+      <button type="button" className="studio-button" disabled={busy} onClick={() => exportProducts([{ ...product, description, facts, qa: qa ?? product.qa }], { draft: true, detail, analysis, merge_warnings: mergeWarnings, source_text: text, uploaded_images: images.map(image => image.name) })}><Download size={15} />Xuất JSON</button></div>
     <label className="studio-field">Nội dung bổ sung<textarea rows={3} maxLength={20000} disabled={busy} placeholder="Dán mô tả, thông số, chính sách hoặc nội dung bảng size…" value={text} onChange={event => { setText(event.target.value); setAnalysis(null) }} /></label>
     <div className="studio-enrichment-images">{images.map((image, index) => <div key={`${index}-${image.name}`}><img src={image.data} alt={image.name} /><button type="button" disabled={busy} aria-label={`Bỏ ảnh ${image.name}`} onClick={() => { setImages(current => current.filter((_, i) => i !== index)); setAnalysis(null) }}><X size={14} /></button></div>)}</div>
     <div className="studio-enrichment-actions">
