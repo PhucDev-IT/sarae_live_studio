@@ -153,13 +153,13 @@ def test_page_prices_are_said_to_the_thousand():
     variants = [V("đen", "S", 337000, sale_price=317250), V("đen", "M", 337000, sale_price=327000)]
     assert Q.variant_reply("size S giá sao", product(variants)) == ("price", "Dạ, size S giá gốc 337k còn 317k nha.")
     assert Q.price_words(1_200_000) == "1tr2" and Q.price_words(299_889) == "300k" and Q.rounded_thousand(317_499) == 317_000
+    assert Q.price_words(1_250_000) == "1.250.000đ" and Q.price_words(2_000_000) == "2tr"     # as the source says it
 
 
 def test_the_price_of_a_sold_out_option_suggests_one_in_stock():
+    # asked the price (intent ASK_PRICE on the desk), answered with the stock: a sold-out option has no price to say
     assert Q.variant_reply("màu đỏ size S giá sao", product(APART)) == (
-        "stock", "Dạ, màu đỏ size S shop hết rồi nha, màu đỏ còn size M đó.") or \
-        Q.variant_reply("màu đỏ size S giá sao", product(APART))[1] == \
-        "Dạ, màu đỏ size S shop hết rồi nha, màu đỏ còn size M đó."
+        "price", "Dạ, màu đỏ size S shop hết rồi nha, màu đỏ còn size M đó.")
 
 
 def test_a_voucher_question_is_the_ais():
@@ -174,3 +174,88 @@ def test_mixed_set_uses_the_products_size_basis():
     assert "vòng eo" in line and "cân nặng" not in line
     waist["facts"]["size_by"] = "weight"
     assert Q.mixed_size_reply("áo S quần M được không", waist) == Q.MIXED_SET_LINE
+
+
+# ------------------------------------------------------------------ review 17 Dec 2026: another product is the AI's
+BLACK_WHITE_SET = {"name": "Set nỉ bộ đồ", "category": "", "facts": {},
+                   "variants": [V("Đen", "S", stock=0), V("Đen", "M"), V("Trắng", "M")]}
+
+
+@pytest.mark.parametrize("text", ["đầm trắng giá bao nhiêu", "giỏ 3 size M còn không", "mẫu 5 màu đen còn không",
+                                  "váy đen còn không", "quần jean đen còn ko", "cái áo trắng lúc nãy còn không",
+                                  "mã 2 size m còn ko", "áo khoác đen còn không", "set kia màu đen còn ko",
+                                  "chất voan màu đen còn không", "hôm qua màu trắng còn không"])
+def test_a_comment_naming_another_product_gets_no_instant_line(text):
+    assert Q.about_another_product(text, BLACK_WHITE_SET)
+    assert Q.variant_reply(text, BLACK_WHITE_SET) is None
+    assert Q.mixed_size_reply(text, BLACK_WHITE_SET) is None
+
+
+@pytest.mark.parametrize("text, line", [
+    ("màu đen còn không", "Dạ, màu đen shop còn hàng nha."),
+    ("bộ đồ màu trắng còn không", "Dạ, màu trắng shop còn hàng nha."),           # "bộ đồ" is the set on air
+    ("set nỉ màu trắng còn không", "Dạ, màu trắng shop còn hàng nha."),          # its own fabric
+])
+def test_the_product_on_air_still_gets_its_line(text, line):
+    assert not Q.about_another_product(text, BLACK_WHITE_SET)
+    assert Q.variant_reply(text, BLACK_WHITE_SET) == ("stock", line)
+
+
+def test_a_lineup_product_named_by_its_name_is_another_product():
+    shirt = {**BLACK_WHITE_SET, "name": "Áo sơ mi linen"}
+    assert Q.variant_reply("set nỉ cổ cao màu đen còn không", shirt, other_names=["Set nỉ cổ cao"]) is None
+    assert Q.variant_reply("màu đen còn không", shirt, other_names=["Set nỉ cổ cao"]) is not None
+    # the longest name wins: the product on air may contain a shorter lineup name
+    assert not Q.about_another_product("set nỉ bộ đồ màu đen còn không", BLACK_WHITE_SET, ["Set nỉ"])
+
+
+def test_trousers_with_a_shirt_on_air_are_another_product():
+    shirt = {"name": "Áo sơ mi linen", "category": "áo", "facts": {}, "variants": [V("Đen", "M")]}
+    assert Q.about_another_product("quần size M còn không", shirt)
+    assert not Q.about_another_product("áo này mặc với quần gì", shirt)            # styling, not a trousers question
+
+
+# ------------------------------------------------------------------ review 17 Dec 2026: not a stock question
+@pytest.mark.parametrize("text", ["em còn không biết chọn size gì", "còn hàng không, vải dày không", "1m55 còn không",
+                                  "m55 còn không", "xl còn không", "vàng còn không", "xanh còn không",
+                                  "size xl còn không", "đen xl còn không", "M còn ko"])
+def test_words_no_option_matches_leave_the_comment_to_the_ai(text):
+    variants = [V("Đen", "S"), V("Đen", "M"), V("Xanh navy", "M")]
+    assert Q.variant_reply(text, product(variants)) is None
+
+
+def test_a_colour_and_size_that_exist_are_still_answered():
+    variants = [V("Đen", "S"), V("Đen", "M"), V("Xanh navy", "M")]
+    assert Q.variant_reply("xanh navy còn không", product(variants)) == ("stock", "Dạ, màu xanh navy shop còn hàng nha.")
+    assert Q.variant_reply("còn size M không", product(variants)) == ("stock", "Dạ, size M shop còn màu đen, xanh navy nha.")
+
+
+# ------------------------------------------------------------------ review 17 Dec 2026: "quay lại" is also "come back"
+@pytest.mark.parametrize("text", ["em sẽ quay lại mua sau", "tối quay lại nha shop", "quay lại áo khoác",
+                                  "giao ra xa được không", "mai quay lại chốt đơn nha", "quay lại cái áo trắng đi",
+                                  "ngồi xuống xem có nhăn không"])
+def test_coming_back_or_delivery_is_not_a_request_to_the_presenter(text):
+    assert not Q.host_action_request(text) and Q.host_action_reply(text) is None
+
+
+@pytest.mark.parametrize("text", ["quay lại cho em xem với", "c quay lưng xem với", "kéo váy xuống chút",
+                                  "quay lại đi chị", "quay sau xem"])
+def test_turning_for_the_camera_is_a_request_to_the_presenter(text):
+    assert Q.host_action_request(text)
+
+
+# ------------------------------------------------------------------ review 17 Dec 2026: a line said just before
+def test_a_line_said_just_before_is_left_to_the_ai():
+    first = Q.variant_reply("màu đen còn không", BLACK_WHITE_SET)
+    assert first is not None
+    assert Q.variant_reply("màu đen còn không", BLACK_WHITE_SET, used=[first[1]]) is None
+    assert Q.mixed_size_reply("áo S quần M được không", product(SAME), used=[Q.MIXED_SET_LINE]) is None
+    assert Q.host_action_reply("xoay lại", list(Q.HOST_ACTION_LINES)) is None
+
+
+def test_odd_page_data_does_not_break_the_parser():
+    odd = {"name": 5, "category": None, "facts": "x",
+           "variants": [{"color": 12, "size": 38, "stock": 3, "price": 199000}, "junk", {"color": None, "size": "M"}]}
+    # a size read as a number ("38") is still a size; nothing raises
+    assert Q.variant_reply("size 38 giá bao nhiêu", odd) == ("price", "Dạ, size 38 giá 199k nha.")
+    assert Q.variant_reply("size 38 còn không", odd) == ("stock", "Dạ, size 38 shop còn hàng nha.")
