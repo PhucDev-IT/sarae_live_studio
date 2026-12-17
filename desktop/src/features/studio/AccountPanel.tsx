@@ -102,7 +102,6 @@ export function ActivationScreen({ account, onChange }: { account: AccountStatus
         <label className="studio-field">Mã kích hoạt<input value={key} autoFocus={!locked || showKeyForm} autoComplete="off" spellCheck={false} placeholder="SARAE-ACT-…" maxLength={200} disabled={!!busy} onChange={event => setKey(event.target.value)} /></label>
         <button className={`studio-button${locked ? '' : ' primary'}`} type="submit" disabled={!!busy || !key.trim()}><KeyRound size={16} />{busy === 'activate' ? 'Đang kích hoạt…' : 'Kích hoạt'}</button>
       </form>}
-      {connection && showKeyForm && <div className="studio-activation-actions"><button className="studio-button danger" disabled={!!busy} onClick={() => void run('forget', studioClient.accountDeactivate)}><LogOut size={16} />Gỡ kích hoạt máy này</button></div>}
       {error && <ErrorNotice message={error} />}
       <p className="studio-activation-server">Tên máy: {account.device_name} · {serverKind(account.server_url).local ? 'Server local' : 'Server mạng'}: <code>{account.server_url}</code> · v{APP_VERSION}</p>
     </section>
