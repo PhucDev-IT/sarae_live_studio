@@ -182,7 +182,7 @@ def product_facts(value: object) -> dict:
     """Structured facts the AI may state about a product: what is not here is never claimed."""
     if not isinstance(value, dict):
         raise StudioError("VALIDATION_ERROR", "facts must be an object.", {"field": "facts"})
-    unknown = set(value) - {"sizes", "colors", "material", "shipping", "notes", "extras", "pre_order"}
+    unknown = set(value) - {"sizes", "colors", "material", "shipping", "notes", "extras", "pre_order", "size_by"}
     if unknown:
         raise StudioError("VALIDATION_ERROR", "Unknown product facts.", {"fields": sorted(map(str, unknown))})
     sizes = value.get("sizes", [])
@@ -190,7 +190,7 @@ def product_facts(value: object) -> dict:
         raise StudioError("VALIDATION_ERROR", "sizes must list at most 12 rows.", {"field": "sizes"})
     clean_sizes = []
     for row in sizes:
-        if not isinstance(row, dict) or set(row) - {"size", "weight_min", "weight_max", "height_min", "height_max", "note"}:
+        if not isinstance(row, dict) or set(row) - {"size", "weight_min", "weight_max", "height_min", "height_max", "waist_min", "waist_max", "bust_min", "bust_max", "note"}:
             raise StudioError("VALIDATION_ERROR", "A size row is invalid.", {"field": "sizes"})
         size = _clean(row.get("size", ""), "size", 10).upper()
         if not size:
@@ -198,10 +198,20 @@ def product_facts(value: object) -> dict:
         item = {"size": size, "note": _clean(row.get("note", ""), "note", 80)}
         for key, low, high in (("weight_min", 20, 200), ("weight_max", 20, 200), ("height_min", 90, 230), ("height_max", 90, 230)):
             item[key] = _measure(row.get(key), key, low, high)
-        for low, high in (("weight_min", "weight_max"), ("height_min", "height_max")):
-            if item[low] is not None and item[high] is not None and item[low] > item[high]:
+        for key in ("waist_min", "waist_max", "bust_min", "bust_max"):
+            measured = _measure(row.get(key), key, 30, 200)
+            if measured is not None:
+                item[key] = measured
+        for low, high in (("weight_min", "weight_max"), ("height_min", "height_max"),
+                          ("waist_min", "waist_max"), ("bust_min", "bust_max")):
+            if item.get(low) is not None and item.get(high) is not None and item[low] > item[high]:
                 raise StudioError("VALIDATION_ERROR", f"Size {size}: the range starts after it ends.", {"field": "sizes"})
         clean_sizes.append(item)
+    size_by = value.get("size_by", "weight")
+    if size_by not in ("weight", "waist"):
+        raise StudioError("VALIDATION_ERROR", "size_by must be weight or waist.", {"field": "size_by"})
+    if size_by == "waist" and (not clean_sizes or any(row.get("waist_min") is None or row.get("waist_max") is None for row in clean_sizes)):
+        raise StudioError("VALIDATION_ERROR", "Sizing by waist needs a waist range on every size row.", {"field": "sizes"})
     colors = value.get("colors", [])
     if not isinstance(colors, list) or len(colors) > 20:
         raise StudioError("VALIDATION_ERROR", "colors must list at most 20 colors.", {"field": "colors"})
@@ -226,6 +236,8 @@ def product_facts(value: object) -> dict:
         raise StudioError("VALIDATION_ERROR", "pre_order must be true or false.", {"field": "pre_order"})
     # Only stored when set: the facts of a product in stock stay exactly as before.
     marks = {"pre_order": True} if pre_order else {}
+    if size_by == "waist":
+        marks["size_by"] = "waist"
     return {"sizes": clean_sizes, "colors": clean_colors, **marks,
             "material": _clean(value.get("material", ""), "material", 200),
             "shipping": _clean(value.get("shipping", ""), "shipping", 300),

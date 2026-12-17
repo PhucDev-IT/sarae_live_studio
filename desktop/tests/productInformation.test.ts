@@ -41,3 +41,23 @@ test('export round trips Vietnamese data and omits local session thumbnail token
   assert.equal(parsed.draft, true)
   assert.deepEqual(parsed.detail.colors, ['Trắng'])
 })
+
+
+test('fills waist/bust ranges and uses waist mode only after every row has a complete range', () => {
+  const incoming = { ...empty(), size_by: 'waist', sizes: [{ ...size(), waist_min: 64, waist_max: 70, bust_min: 80, bust_max: 88 }] }
+  const result = mergeProductInformation('', { ...empty(), sizes: [size()] }, '', incoming, false)
+  assert.equal(result.facts.size_by, 'waist')
+  assert.equal(result.facts.sizes[0].waist_min, 64)
+  assert.equal(result.facts.sizes[0].bust_max, 88)
+  const conflict = mergeProductInformation('', { ...empty(), sizes: [{ ...size(), waist_min: 75 }] }, '', incoming, false)
+  assert.equal(conflict.facts.size_by, undefined)
+  assert.equal(conflict.facts.sizes[0].waist_min, 75)
+  assert.equal(conflict.facts.sizes[0].waist_max, undefined)
+  assert.equal(conflict.warnings.length, 2)
+})
+
+test('preserves an explicitly selected sizing method when filling information', () => {
+  const current = { ...empty(), size_by: 'weight', sizes: [{ ...size(), waist_min: 64, waist_max: 70 }] }
+  const result = mergeProductInformation('', current, '', { ...empty(), size_by: 'waist' }, false)
+  assert.equal(result.facts.size_by, 'weight')
+})

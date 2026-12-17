@@ -11,18 +11,24 @@ export function mergeProductInformation(description: string, facts: ProductFacts
         const candidate = next.sizes.find(item => item.size.trim().toLocaleUpperCase('vi') === row.size.trim().toLocaleUpperCase('vi'))
         if (!candidate) continue
         const previous = { ...row }
-        for (const key of ['weight_min', 'weight_max', 'height_min', 'height_max'] as const) {
-          if (row[key] === null) row[key] = candidate[key]
+        for (const key of ['weight_min', 'weight_max', 'height_min', 'height_max', 'waist_min', 'waist_max', 'bust_min', 'bust_max'] as const) {
+          if (row[key] == null && candidate[key] != null) row[key] = candidate[key]
         }
         if (!row.note.trim()) row.note = candidate.note
-        for (const [min, max] of [['weight_min', 'weight_max'], ['height_min', 'height_max']] as const) {
-          if (row[min] !== null && row[max] !== null && row[min]! > row[max]!) {
-            row[min] = previous[min]; row[max] = previous[max]
+        for (const [min, max] of [['weight_min', 'weight_max'], ['height_min', 'height_max'], ['waist_min', 'waist_max'], ['bust_min', 'bust_max']] as const) {
+          if (row[min] != null && row[max] != null && row[min]! > row[max]!) {
+            const previousMin = previous[min], previousMax = previous[max]
+            if (previousMin === undefined) delete row[min]; else row[min] = previousMin
+            if (previousMax === undefined) delete row[max]; else row[max] = previousMax
             warnings.push(`Size ${row.size}: dữ kiện mới mâu thuẫn với khoảng đã nhập; giữ dữ liệu hiện tại.`)
           }
         }
       }
     }
+  }
+  if (next.size_by && (replace || !merged.size_by)) {
+    if (next.size_by !== 'waist' || (merged.sizes.length > 0 && merged.sizes.every(row => row.waist_min != null && row.waist_max != null))) merged.size_by = next.size_by
+    else warnings.push('Chưa chọn size theo eo: mỗi size cần đủ khoảng vòng eo.')
   }
   if (next.colors.length && (replace || !merged.colors.length)) merged.colors = [...next.colors]
   for (const key of ['material', 'shipping', 'notes'] as const) if (next[key] && (replace || !merged[key].trim())) merged[key] = next[key]
