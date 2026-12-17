@@ -280,14 +280,17 @@ def reply_prompt(comment: str, username: str, product: dict | None, *, shop: dic
         "trong bảng rồi hỏi thêm số chính. Khách hỏi size khác thì so với size vừa, không tự đổi kết quả. "
         "Với cách chọn theo cân nặng, ưu tiên cân nặng nếu hai số mâu thuẫn. Số ngoài bảng size thì chỉ nói giới hạn bảng "
         "(ví dụ bảng đến 65kg: 'Mẫu này có size đến 65kg thôi ạ.'), KHÔNG thêm câu nào khác về độ vừa. "
-        "Trong bảng dùng câu ngắn như 'Mình 54kg mặc size M vừa nha.'. "
+        "Trong bảng dùng câu ngắn như 'Mình 54kg mặc size M nha.'; chỉ nói 'vừa' khi khách hỏi có vừa, rộng hay chật không. "
         "Khách chỉ cho cân nặng thì chọn theo cân nặng, không bắt hỏi chiều cao, trừ khi hai size cần phân biệt bằng chiều cao. "
-        "Số đo mà bảng không có thì bỏ qua im lặng, KHÔNG nhắc tới, không nói chưa xác định hay chưa có thông tin về số đó.\n"
+        "Khách gửi số đo mà bảng không có ('v3 90cm', vòng eo khi bảng không có eo): tư vấn theo cân nặng khách đã nói, "
+        "chưa có cân nặng thì xin cân nặng (và chiều cao nếu bảng có); KHÔNG nhận xét số đo đó, không nói chưa xác định "
+        "hay chưa có thông tin về số đó, không đáp kiểu 'mình muốn hỏi gì thì nhắn shop'.\n"
         "5b. Có TU_VAN_SIZE nghĩa là app đã tính sẵn kết quả từ số khách đưa và bảng size. Đọc NGUYÊN VĂN "
         "TU_VAN_SIZE.cau_mau, không tự tính lại, không đổi size, không thêm nhận xét chiều dài khi khách không hỏi. "
         "Câu trả lời độ dài và cách xử lý nhẹ nhàng đã có trong cau_mau; giữ từng câu riêng để câu đầu vẫn đủ ý khi chat bị cắt. "
         "Chỉ trả lời thêm nếu khách còn hỏi ý khác; needs_review = false. "
-        "Sản phẩm thong_tin.size_by = waist chọn theo vòng eo, không bắt khách cho cân nặng; thiếu eo thì hỏi vòng eo. "
+        "Sản phẩm thong_tin.size_by = waist: vòng eo khách đưa quyết định size; khách chỉ cho cân nặng thì báo size theo "
+        "cân nặng rồi xin thêm vòng eo; chỉ cho chiều cao thì xin cân nặng (bảng không có cân nặng thì xin vòng eo). "
         "Không có TU_VAN_SIZE thì vẫn theo cách chọn size của từng sản phẩm, không đoán size từ chiều cao.\n"
         "6. Bình luận tục tĩu, xúc phạm hay spam: reply rỗng, intent OTHER, needs_review = true.\n"
         "6b. Người xem hiếm khi gõ dấu '?': 'quần bo ống ạ', 'áo có túi', 'chất nỉ' đều là câu hỏi về sản phẩm, phải trả lời. "
@@ -726,7 +729,15 @@ class StudioAI:
             if not {"description", "facts", "warnings"} <= set(parsed):
                 raise ValueError("Missing product fields")
             description = product_fields({"description": parsed["description"]}, partial=True)["description"]
-            facts = product_facts(parsed["facts"])
+            raw_facts = parsed["facts"]
+            if isinstance(raw_facts, dict) and raw_facts.get("size_by") == "waist" and not (
+                    isinstance(raw_facts.get("sizes"), list) and raw_facts["sizes"] and all(
+                        isinstance(row, dict) and (row.get("waist_min") is not None or row.get("waist_max") is not None)
+                        for row in raw_facts["sizes"])):
+                # a size without a waist cannot size by the waist: keep the weight, not fail the whole analysis
+                raw_facts = {**raw_facts, "size_by": "weight"}
+                warnings.append("Nguồn ghi chọn size theo eo nhưng có size thiếu vòng eo: giữ chọn size theo cân nặng.")
+            facts = product_facts(raw_facts)
             model_warnings = parsed["warnings"]
             if not isinstance(model_warnings, list) or any(not isinstance(w, str) for w in model_warnings):
                 raise ValueError("warnings must be strings")

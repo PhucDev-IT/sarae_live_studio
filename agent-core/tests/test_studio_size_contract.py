@@ -58,3 +58,33 @@ def test_saved_waist_chart_drives_advice_without_weight(studio):
     assert context["bang_size_chi_theo"] == ["vòng eo", "vòng ngực"]
     assert "weight_min" not in context["sizes"][0]
     assert PRODUCT_SCHEMA["properties"]["facts"]["properties"]["size_by"]["enum"] == ["weight", "waist"]
+
+
+def test_analysis_sized_by_the_waist_without_a_waist_on_every_row_keeps_the_weight(studio):
+    product = create_product(studio, "Váy dạ")
+    answer = {"description": "Váy dạ", "warnings": [], "facts": {"size_by": "waist", "sizes": [
+        {"size": "S", "weight_min": 40, "weight_max": 49, "waist_max": 69},
+        {"size": "M", "weight_min": 50, "weight_max": 58}]}}
+    ai, _ = ai_for(studio, answer)
+    result = ai.product_analyze({"id": product["id"], "text": "S eo dưới 70, M 50-58kg"})
+    assert "size_by" not in result["facts"]
+    assert result["facts"]["sizes"][0]["waist_max"] == 69
+    assert any("thiếu vòng eo" in warning for warning in result["warnings"])
+    # every row with a waist (one end is enough): the waist is kept
+    answer["facts"]["sizes"][1]["waist_min"] = 70
+    ai, _ = ai_for(studio, answer)
+    assert ai.product_analyze({"id": product["id"], "text": "nguồn"})["facts"]["size_by"] == "waist"
+
+
+def test_waist_product_prompt_matches_what_the_advisor_says():
+    from sarae_agent.studio.ai import reply_prompt
+    from sarae_agent.studio.sizing import ASK_WEIGHT, advice_for
+    sizes = [{"size": "S", "weight_min": 40, "weight_max": 49, "waist_max": 69},
+             {"size": "M", "weight_min": 50, "weight_max": 58, "waist_min": 70, "waist_max": 76}]
+    # a height alone on a product sized by the waist: the advisor asks the weight, and rule 5b says so
+    assert advice_for("1m58 mặc size gì", None, sizes, size_by="waist")["cau_mau"] == ASK_WEIGHT
+    assert advice_for("52kg mặc size gì", None, sizes, size_by="waist")["cau_mau"].endswith("xin thêm vòng eo để shop tư vấn chuẩn hơn nha.")
+    system, _ = reply_prompt("1m58 mặc size gì", "Lan", None)
+    rule = system.split("5b.")[1].split("6.")[0]
+    assert "chỉ cho chiều cao thì xin cân nặng" in rule and "xin thêm vòng eo" in rule
+    assert "không bắt khách cho cân nặng" not in rule
