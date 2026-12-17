@@ -669,17 +669,139 @@ def test_chat_rate_limit_retries_and_counts_success_only(studio):
     assert desk.stats["failed"] == 0
 
 
-def test_chat_retry_does_not_send_after_deadline_or_close(studio):
+def _rate_limited_desk(studio, clock=None):
     studio.import_tiktok_snapshot(ACCOUNT, [])
     sender = FakeTikTok("RATE_LIMITED")
-    clock = Clock()
     desk = desk_for(studio, tiktok=sender, clock=clock)
     pending = []
     desk._later = lambda delay, action: pending.append(action)
     entry_id = desk.ingest(comment("giá?"), simulated=False)["id"]
     desk.answer(desk._entry(desk._queue.popleft()))
     desk.send_comment({"id": entry_id})
+    assert len(sender.calls) == 1 and len(pending) == 1
+    return desk, sender, pending, entry_id
+
+
+def test_chat_retry_does_not_send_after_the_deadline_and_counts_it(studio):
+    clock = Clock()
+    desk, sender, pending, entry_id = _rate_limited_desk(studio, clock)
     clock.now += 10000
+    sender.status = "CONFIRMED"
     pending.pop()()
     assert len(sender.calls) == 1
     assert desk._entry(entry_id)["comment_delivery"]["status"] == "EXPIRED"
+    assert desk.stats["failed"] == 1 and desk.stats["commented"] == 0        # never posted: counted once
+
+
+def test_chat_retry_does_not_send_after_the_desk_closed(studio):
+    desk, sender, pending, entry_id = _rate_limited_desk(studio)
+    desk.close()
+    sender.status = "CONFIRMED"
+    pending.pop()()
+    assert len(sender.calls) == 1 and desk.stats["commented"] == 0
+
+
+# --- review 17 Dec 2026: an operator action since the first try voids the waiting retry -----------------------------
+def test_a_dismissed_card_is_never_posted_by_a_waiting_retry(studio):
+    desk, sender, pending, entry_id = _rate_limited_desk(studio)
+    desk.dismiss({"id": entry_id})
+    sender.status = "CONFIRMED"
+    pending.pop()()
+    entry = desk._entry(entry_id)
+    assert len(sender.calls) == 1 and entry["stage"] == "dismissed"
+    assert entry["comment_delivery"]["status"] == "CANCELLED" and desk.stats["commented"] == 0
+
+
+@pytest.mark.parametrize("action", ["edit", "hold"])
+def test_an_edited_or_held_answer_is_not_posted_with_its_old_text(studio, action):
+    desk, sender, pending, entry_id = _rate_limited_desk(studio)
+    if action == "edit":
+        desk.edit({"id": entry_id, "text": "Câu đã sửa nha."})
+    else:
+        desk.hold({"id": entry_id})
+    sender.status = "CONFIRMED"
+    pending.pop()()
+    entry = desk._entry(entry_id)
+    assert len(sender.calls) == 1 and entry["comment_delivery"]["status"] == "CANCELLED"
+    assert desk.stats["commented"] == 0 and desk.stats["failed"] == 0
+    desk.send_comment({"id": entry_id})                       # the operator's own "Gửi" posts the text on the card
+    assert sender.calls[-1]["text"] == entry["reply"] and entry["comment_delivery"]["status"] == "CONFIRMED"
+    assert "send_token" not in desk._public(entry) and "retry_waiting" not in desk._public(entry)
+
+
+def test_a_second_send_press_is_one_chain_and_keeps_the_posted_status(studio):
+    desk, sender, pending, entry_id = _rate_limited_desk(studio)
+    sender.status = "CONFIRMED"
+    desk.send_comment({"id": entry_id})                       # pressed again while the first retry waits
+    sender.status = "DUPLICATE"
+    pending.pop()()                                           # the first press's retry: void
+    entry = desk._entry(entry_id)
+    assert len(sender.calls) == 2 and entry["comment_delivery"]["status"] == "CONFIRMED"
+    assert desk.stats["commented"] == 1 and desk.stats["failed"] == 0
+    desk.send_comment({"id": entry_id})                       # pressed once more after it was posted
+    assert entry["comment_delivery"]["status"] == "CONFIRMED" and desk.stats["failed"] == 0
+
+
+# --- review 17 Dec 2026: the instant lines on the desk ---------------------------------------------------------------
+def _set_on_air(studio):
+    product = create_product(studio, "Set nỉ bộ đồ")
+    studio.set_setting("product_detail:" + product["id"], {"product_id": product["tiktok_product_id"], "variants": [
+        {"color": "Đen", "size": "M", "stock": 5, "price": 250000, "sale_price": 189000},
+        {"color": "Trắng", "size": "M", "stock": 5, "price": 250000, "sale_price": 189000}]})
+    return product
+
+
+def _answered(desk, text, **who):
+    desk.ingest(comment(text, msg_id=text, username=who.get("username", text[:20].replace(" ", ""))), simulated=False)
+    desk.answer(desk._entry(desk._queue.popleft()))
+    return desk.status()["entries"][0]
+
+
+def test_the_desk_answers_a_variant_question_at_once_without_the_ai(studio):
+    product = _set_on_air(studio)
+    ai = FakeAI()
+    desk = desk_for(studio, ai=ai, live=make_live(product["id"]))
+    entry = _answered(desk, "màu đen còn không")
+    assert entry["reply"] == "Dạ, màu đen shop còn hàng nha." and entry["intent"] == "ASK_STOCK" and ai.calls == []
+
+
+@pytest.mark.parametrize("text", ["váy đen còn không", "giỏ 3 size M còn không", "cái áo trắng lúc nãy còn không"])
+def test_the_desk_leaves_a_comment_about_another_product_to_the_ai(studio, text):
+    product = _set_on_air(studio)
+    ai = FakeAI()
+    desk = desk_for(studio, ai=ai, live=make_live(product["id"]))
+    _answered(desk, text)
+    assert len(ai.calls) == 1 and ai.calls[0]["comment"] == text
+
+
+def test_the_shops_qa_and_the_shipping_line_come_before_the_instant_lines(studio):
+    from sarae_agent.studio.knowledge import SHIP_FEE_REPLY
+    product = _set_on_air(studio)
+    save_qa(studio, (["còn hàng"], "Dạ mẫu nào shop lên LIVE cũng còn hàng ạ."))
+    ai = FakeAI()
+    desk = desk_for(studio, ai=ai, live=make_live(product["id"]))
+    assert _answered(desk, "còn hàng không shop")["reply"] == "Dạ mẫu nào shop lên LIVE cũng còn hàng ạ."
+    assert _answered(desk, "xoay lại phí ship bao nhiêu")["reply"] == SHIP_FEE_REPLY
+    assert ai.calls == []
+
+
+def test_a_request_to_the_presenter_is_answered_while_the_ai_is_off(studio):
+    from sarae_agent.studio.quick_replies import HOST_ACTION_LINES
+    ai = FakeAI(enabled=False)
+    desk = desk_for(studio, ai=ai)
+    first, second = _answered(desk, "xoay lại"), _answered(desk, "đứng xa xa xem với")
+    assert {first["reply"], second["reply"]} == set(HOST_ACTION_LINES) and first["stage"] == "ready"
+    # both wordings said just now: nothing to answer with while the AI is off, never an AI call or a failed card
+    third = _answered(desk, "lùi ra chút đi c")
+    assert third["stage"] == "skipped" and third["reason"] == "AI đang tắt." and ai.calls == []
+    assert desk.ingest(comment("em sẽ quay lại mua sau", msg_id="later"), simulated=False)["reason"] == "AI đang tắt."
+
+
+def test_a_broken_instant_line_never_costs_the_ai_reply(studio, monkeypatch):
+    from sarae_agent.studio import replies as replies_module
+    product = _set_on_air(studio)
+    ai = FakeAI()
+    desk = desk_for(studio, ai=ai, live=make_live(product["id"]))
+    monkeypatch.setattr(replies_module, "variant_reply", lambda *a, **k: 1 / 0)
+    entry = _answered(desk, "màu đen còn không")
+    assert len(ai.calls) == 1 and entry["reply"] == "Dạ áo giá 389.000đ ạ"
