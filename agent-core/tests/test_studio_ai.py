@@ -254,11 +254,9 @@ def test_reply_prompt_sends_on_air_requests_to_review():
     from sarae_agent.studio.ai import reply_prompt
     system, _ = reply_prompt("đứng xa xem quần đi", "Lan", None)
     rule = system.split("6c.")[1].split("7.")[0]
-    # "Stand back so I can see" must not get a promise the video can't keep: hold it for the seller.
-    assert "đứng xa" in rule and "KHÔNG hứa" in rule
-    assert "Reply rỗng" in rule and "needs_review = true" in rule
-    # "Lên mã 3 đi" asks for another product, not an action on air: the lineup answer (rule 11), sent at once.
-    assert "'lên mã 3 đi'" in rule and "quy tắc 11" in rule and "đổi mẫu cho xem" not in rule
+    assert "không hứa" in rule and "video" in rule and "giỏ hàng" in rule
+    assert "độ dài" in rule and "trả lời" in rule
+
 
 
 def test_a_weight_only_chart_hides_height_from_the_ai():
@@ -285,7 +283,7 @@ def test_reply_prompt_thanks_orders_and_never_promises_to_check_back():
     system, _ = reply_prompt("đã săn 109k", "Nguyễn Hà", None)
     assert "nói lịch sự rằng shop sẽ kiểm tra" not in system  # the old rule that produced the filler
     missing = system.split("2.")[1].split("2b.")[0]
-    assert "KHÔNG BAO GIỜ" in missing and "reply rỗng" in missing and "needs_review = true" in missing
+    assert "giỏ hàng" in missing and "needs_review = false" in missing and "Không hứa" in missing
     order = system.split("2b.")[1].split("3.")[0]
     assert "đã săn" in order and "đã đặt" in order and "cảm ơn" in order and "intent ORDER" in order
     assert "needs_review = false" in order and "không nhắc lại hay xác nhận giá" in order

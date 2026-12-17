@@ -32,6 +32,7 @@ from sarae_agent.errors import AgentError
 from .models import StudioError
 from .ai import product_brief
 from .knowledge import SHIP_FEE_REPLY, free_shipping_claim, load_shop, qa_match, shipping_fee_question
+from .quick_replies import host_action_reply, host_action_request, mixed_size_reply, variant_reply
 from .speech import PriceReader
 from .viewer_name import keep_oi, names_viewer, soft_answer, speakable_name, vary_da
 from .voice_server import LocalVoiceServer, VOICE_ID
@@ -282,6 +283,9 @@ class ReplyDesk:
     MAX_ENTRIES = 200
     MAX_QUEUE = 30
     SPAM_SECONDS = 20
+    # A chat reply held back by the sender's pace is tried again after this long, at most this many times.
+    COMMENT_RETRY_SECONDS = 8.5
+    COMMENT_RETRIES = 5
     # What one viewer asked and was told, so "vậy lấy size nào" follows "em 52kg" (memory only, per Core run).
     HISTORY_TURNS = 4
     HISTORY_SECONDS = 900
@@ -490,7 +494,8 @@ class ReplyDesk:
                 self._finish(entry, "skipped", "Chỉ là biểu tượng hoặc ký tự lặp.")
             elif not settings["answer_all"] and is_small_talk(text):
                 self._finish(entry, "skipped", "Chỉ là lời khen, chào hoặc cảm ơn.")
-            elif not self.ai.config()["config"]["enabled"] and not qa_match(text, load_shop(self.service)["qa"]):
+            elif (not self.ai.config()["config"]["enabled"] and not qa_match(text, load_shop(self.service)["qa"])
+                  and not host_action_request(text)):
                 self._finish(entry, "skipped", "AI đang tắt.")
             else:
                 self._seen_text[text_key] = now
@@ -556,6 +561,8 @@ class ReplyDesk:
                 # The shop's own ready answer: sent at once, no AI call, no review.
                 result = {"intent": "GENERAL", "reply": qa["answer"], "needs_review": False,
                           "reason": "Q&A của shop: " + ", ".join(qa["keywords"]), "usage": None}
+            elif (quick := self._quick(entry)) is not None:
+                result = quick
             else:
                 result = self.ai.reply(params, history=self._history_for(entry), others=self._others(entry["product_id"]),
                                        models=self._models_on_air(), smart_size=self.settings()["smart_size"])
@@ -584,6 +591,32 @@ class ReplyDesk:
         # Every outcome goes to the session's chat history (exported as CSV): skipped, held for review, ready.
         self._log(entry)
         self._changed()
+
+    def _quick(self, entry: dict) -> dict | None:
+        """The owner's fixed lines (quick_replies.py), no AI call: a request to the recorded presenter, top and
+        trousers in two sizes, the stock or price of a colour / size option."""
+        def done(intent: str, reply: str, reason: str) -> dict:
+            return {"intent": intent, "reply": reply, "needs_review": False, "reason": reason, "usage": None}
+        with self._lock:
+            used = [e["reply"] for e in list(self._entries)[:20] if e is not entry and e.get("reply")]
+        line = host_action_reply(entry["comment"], used)
+        if line:
+            return done("OTHER", line, "Khách nhờ người trong video làm động tác: video quay sẵn, mời xem video và giỏ")
+        if not entry["product_id"]:
+            return None
+        try:
+            product = self.service.product_context(entry["product_id"])
+        except StudioError:
+            return None
+        line = mixed_size_reply(entry["comment"], product)
+        if line:
+            return done("ASK_SIZE", line, "Áo quần khác size: theo biến thể của mẫu")
+        variant = variant_reply(entry["comment"], product)
+        if variant:
+            intent, line = variant
+            return done("ASK_STOCK" if intent == "stock" else "ASK_PRICE", line,
+                        "Biến thể màu/size: " + ("còn hay hết" if intent == "stock" else "giá trang sản phẩm"))
+        return None
 
     def _settle(self, entry: dict, result: dict, settings: dict) -> bool:
         """Under the lock: an answered comment goes to review or to its automatic send. True when held for review."""
@@ -680,50 +713,77 @@ class ReplyDesk:
         self._log(entry)
         self._changed()
 
-    def _comment(self, entry: dict, text: str, *, manual: bool = False) -> None:
+    def _comment(self, entry: dict, text: str, *, manual: bool = False, attempt: int = 0,
+                 started: float | None = None) -> None:
+        if self._closed:
+            return
         settings = self.settings()
+        # Automatic: the comment's own age limit. Sent by the operator after review: a fresh window from the press, or
+        # a reviewed answer would expire in the comment rate limit queue.
+        started = (self._clock() if manual else entry["at"]) if started is None else started
+        left = settings["max_age_seconds"] - (self._clock() - started)
+        if left <= 0:
+            entry["comment_delivery"] = {"status": "EXPIRED", "error": "Bình luận đã quá hạn."}
+            self._changed()
+            return
         with self._lock:
-            if self._comment_busy:
-                entry["comment_delivery"] = {"status": "RATE_LIMITED", "error": "Đang gửi một bình luận khác."}
-                self._changed()
-                return
-            self._comment_busy = True
-            entry["comment_delivery"] = {"status": "SENDING", "error": None}
-        self._changed()
-        try:
-            account = self.service.tiktok_account()
-            if entry["simulated"]:
-                result = {"status": "FAILED", "error": "Bình luận thử không được gửi lên TikTok."}
-            elif not account:
-                result = {"status": "FAILED", "error": "Chưa xác minh tài khoản TikTok. Hãy đồng bộ sản phẩm trước."}
-            else:
-                result = self.tiktok.chat_send({
-                    "reply_id": entry["id"], "session_id": 1, "expected_user_id": account["user_id"],
-                    # Automatic: what is left of the comment's age limit. Sent by the operator after review: a
-                    # fresh window from now, or a reviewed answer would expire in the comment rate limit queue.
-                    "ttl_seconds": settings["max_age_seconds"] if manual else
-                    max(5, settings["max_age_seconds"] - (self._clock() - entry["at"])), "text": text,
-                    "target": {"msg_id": entry["msg_id"] or None, "user_id": entry["user_id"] or None,
-                               "username": entry["username"] or None, "nickname": entry["nickname"] or None,
-                               "comment": entry["comment"]},
-                    "min_interval_seconds": settings["comment_min_interval_seconds"],
-                    "max_per_minute": settings["comment_max_per_minute"]})
-        except StudioError as exc:
-            result = {"status": "FAILED", "error": exc.message}
-        except Exception as exc:  # noqa: BLE001 - the chat sender reports, never crashes the desk
-            result = {"status": "FAILED", "error": f"{type(exc).__name__}: {str(exc)[:160]}"}
+            busy = self._comment_busy
+            if not busy:
+                self._comment_busy = True
+                entry["comment_delivery"] = {"status": "SENDING", "error": None}
+        if busy:
+            result = {"status": "RATE_LIMITED", "error": "Đang gửi một bình luận khác."}
+        else:
+            self._changed()
+            try:
+                account = self.service.tiktok_account()
+                if entry["simulated"]:
+                    result = {"status": "FAILED", "error": "Bình luận thử không được gửi lên TikTok."}
+                elif not account:
+                    result = {"status": "FAILED", "error": "Chưa xác minh tài khoản TikTok. Hãy đồng bộ sản phẩm trước."}
+                else:
+                    result = self.tiktok.chat_send({
+                        "reply_id": entry["id"], "session_id": 1, "expected_user_id": account["user_id"],
+                        "ttl_seconds": max(5, left), "text": text,
+                        "target": {"msg_id": entry["msg_id"] or None, "user_id": entry["user_id"] or None,
+                                   "username": entry["username"] or None, "nickname": entry["nickname"] or None,
+                                   "comment": entry["comment"]},
+                        "min_interval_seconds": settings["comment_min_interval_seconds"],
+                        "max_per_minute": settings["comment_max_per_minute"]})
+            except StudioError as exc:
+                result = {"status": "FAILED", "error": exc.message}
+            except Exception as exc:  # noqa: BLE001 - the chat sender reports, never crashes the desk
+                result = {"status": "FAILED", "error": f"{type(exc).__name__}: {str(exc)[:160]}"}
+        # Held back by the pace (8 s between comments, 5 a minute) or by another send: tried again a moment later while
+        # the answer is still fresh (live 11 Dec 2026: 3 answers to a viewer asking twice were never posted).
+        retry = (result.get("status") == "RATE_LIMITED" and attempt < self.COMMENT_RETRIES
+                 and left > self.COMMENT_RETRY_SECONDS + 1 and not self._closed)
         with self._lock:
-            self._comment_busy = False
+            if not busy:
+                self._comment_busy = False
+            # While a retry waits the card keeps RATE_LIMITED ("chờ giãn nhịp" in the app).
             entry["comment_delivery"] = {"status": result.get("status"), "mode": result.get("mode"),
                                          "error": result.get("error")}
-            if result.get("status") in ("CONFIRMED", "SUBMITTED"):
+            if retry:
+                pass
+            elif result.get("status") in ("CONFIRMED", "SUBMITTED"):
                 self.stats["commented"] += 1
                 if entry["stage"] in ("ready", "review"):
                     entry["stage"] = "done"
             else:
                 self.stats["failed"] += 1
-        self._log(entry)
+        if retry:
+            self._later(self.COMMENT_RETRY_SECONDS,
+                        lambda: self._comment(entry, text, manual=manual, attempt=attempt + 1, started=started))
+        else:
+            self._log(entry)
         self._changed()
+
+    @staticmethod
+    def _later(delay: float, action: Callable[[], None]) -> None:
+        timer = threading.Timer(delay, action)
+        timer.daemon = True
+        timer.start()
 
     def _session_id(self) -> str | None:
         try:

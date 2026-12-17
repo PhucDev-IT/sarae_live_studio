@@ -22,6 +22,7 @@ from typing import Callable
 from urllib.parse import urlsplit
 
 from .knowledge import SETTING_KEY as SHOP_SETTING_KEY
+from .viewer_name import drop_own_call
 from .knowledge import (allowed_money, load_shop, shop_free_shipping_problems, shop_prompt_context, tidy_reply,
                         validate_shop)
 from .models import StudioError
@@ -241,9 +242,8 @@ def reply_prompt(comment: str, username: str, product: dict | None, *, shop: dic
         "Quy tắc:\n"
         "1. Chỉ dùng dữ kiện trong PRODUCT (mẫu đang LIVE), SHOP (chính sách và hỏi đáp của shop) và MAU_KHAC. Không tự bịa "
         "giá, size, màu, tồn kho, khuyến mãi, thời gian giao hay chính sách.\n"
-        "2. Thiếu dữ kiện thì chỉ trả lời phần chắc chắn có trong dữ liệu. KHÔNG BAO GIỜ viết 'shop sẽ kiểm tra', "
-        "'phản hồi ngay', 'báo lại sau', 'kiểm tra đơn' hay hứa hẹn tương tự. Không có gì chắc chắn để trả lời thì reply rỗng, "
-        "needs_review = true, reason nêu dữ kiện còn thiếu để người bán tự trả lời.\n"
+        "2. Thiếu dữ kiện sản phẩm thì mời mình bấm giỏ hàng xem chi tiết sản phẩm, needs_review = false. "
+        "Không nói chưa rõ, chưa xác nhận, chưa có thông tin/chính sách. Không hứa kiểm tra hay báo lại.\n"
         "2b. Khách báo đã đặt, đã săn, đã chốt, đã mua, lên đơn rồi (có thể kèm giá, ví dụ 'đã săn 109k', 'đặt rồi nha'): "
         "cảm ơn khách ngắn gọn, ấm áp (ví dụ 'Shop cảm ơn mình đã ủng hộ ạ'), intent ORDER, needs_review = false. Không nói "
         "kiểm tra đơn, không nhắc lại hay xác nhận giá, không hứa thời gian giao.\n"
@@ -302,18 +302,14 @@ def reply_prompt(comment: str, username: str, product: dict | None, *, shop: dic
         "6b. Người xem hiếm khi gõ dấu '?': 'quần bo ống ạ', 'áo có túi', 'chất nỉ' đều là câu hỏi về sản phẩm, phải trả lời. "
         "Chỉ khi bình luận không hỏi gì và không cần shop đáp (khen, chào, cảm ơn, tán gẫu, nói chuyện với người khác) "
         "thì reply rỗng, intent OTHER, needs_review = false.\n"
-        "6c. Khách nhờ người đang LIVE làm một việc trên sóng (đứng xa, lại gần, xoay người, quay lưng, đi lại, cho xem "
-        "kỹ/cận, soi chất vải, mặc thử, đổi màu cho xem, giơ lên, so sánh…): shop không điều khiển được video nên "
-        "KHÔNG hứa hay nói sẽ làm (không viết 'để mình đứng xa cho bạn xem', 'shop xoay cho bạn xem nha'…). Reply rỗng, "
-        "intent OTHER, needs_review = true, reason ghi 'khách nhờ làm trên LIVE: <việc khách nhờ>' để người bán tự xử lý. "
-        "NGOẠI LỆ: khách xin xem hay lên MẪU KHÁC ('lên mã 3 đi', 'lên mẫu 5', 'cho xem mã 2', 'đổi mẫu khác', 'mẫu kia "
-        "đâu') KHÔNG thuộc quy tắc này: làm theo quy tắc 11 (hôm nay shop đang LIVE mẫu PRODUCT, mẫu đó shop sẽ lên sau), "
-        "needs_review = false.\n"
+        "6c. Người trong video không làm động tác theo yêu cầu được. Khi khách nhờ di chuyển, xoay hay kéo áo, "
+        "mời mình xem dáng mặc trong video và hình ở giỏ hàng; không hứa làm động tác, không bảo khách di chuyển. "
+        "Khách đồng thời hỏi độ dài thì trả lời độ dài từ dữ kiện trước.\n"
         "7. Hỏi về một món trong set ('quần bn', 'quần dài bn', 'áo dài bao nhiêu', 'quần bao nhiêu'): trước hết xem PRODUCT "
         "có bán món đó lẻ không, nhìn tên và PRODUCT.bien_the (mau/size có 'quần', 'mình quần', 'áo lẻ', 'set cả bộ'…). "
         "(a) PRODUCT chỉ bán cả set, không có biến thể món lẻ: khách KHÔNG thể hỏi giá món lẻ, nên 'quần bn', 'quần dài bn' "
         "là hỏi CHIỀU DÀI quần: trả lời ngay số đo trong bảng size (theo size khách đã nói trong LICH_SU nếu có), KHÔNG hỏi lại "
-        "khách muốn hỏi giá hay chiều dài; không có số đo đó thì reply rỗng, needs_review = true. (b) PRODUCT có bán món lẻ "
+        "khách muốn hỏi giá hay chiều dài; không có số đo đó thì mời mình bấm giỏ hàng xem chi tiết sản phẩm, needs_review = false. (b) PRODUCT có bán món lẻ "
         "(ví dụ biến thể 'Mình quần'): 'quần bn' là hỏi giá món lẻ: báo giá biến thể đó; 'quần dài bn' vẫn hiểu được hai "
         "nghĩa thì nói cả giá quần lẻ và chiều dài nếu có, hoặc hỏi lại ngắn gọn. Câu khác mà 'bn' không rõ hỏi tiền, cm hay kg "
         "thì hỏi lại ngắn gọn khách muốn biết gì; câu hỏi lại được gửi ngay nên needs_review = false.\n"
@@ -374,6 +370,15 @@ def reply_prompt(comment: str, username: str, product: dict | None, *, shop: dic
     if size_advice:
         # ly_do is the seller's note (shown in the review list); the AI never gets it, so it can never say it.
         data["TU_VAN_SIZE"] = {key: value for key, value in size_advice.items() if key != "ly_do"}
+    system += (
+        "\nQuy tắc cập nhật: Thiếu dữ kiện sản phẩm thì mời mình bấm giỏ hàng xem chi tiết; "
+        "không nói chưa có thông tin, chưa rõ, chưa xác nhận, chưa có chính sách. "
+        "Không nói shop chưa có đơn, chưa ai mua hay chưa có đánh giá/khiếu nại. "
+        "Khách nhờ người mẫu di chuyển: mời xem dáng mặc trong video và hình trong giỏ, không hứa làm động tác. "
+        "Hỏi chất lượng thì dùng mô tả, không suy từ lượt mua. Hỏi tiếp thì chỉ đáp ý mới. "
+        "Không luôn mở đầu bằng Dạ. Đáp ý chính trước, lời gợi ý để thành câu riêng. "
+        "Giá biến thể làm tròn tới nghìn đồng. Biến thể hết thì nói shop hết rồi và gợi ý loại còn."
+    )
     return system, "DATA:\n" + json.dumps(data, ensure_ascii=False)
 
 
@@ -633,7 +638,7 @@ class StudioAI:
         needs_review = bool(parsed.get("needs_review"))
         raw = " ".join(str(parsed.get("reply") or "").split())[:300]
         # Light check: drop a sentence with a price the data lacks or a "shop sẽ kiểm tra" promise; send the rest.
-        reply, dropped = tidy_reply(raw, allowed_money(product_prompt_context(product), shop, others))
+        reply, dropped = tidy_reply(drop_own_call(raw, username), allowed_money(product_prompt_context(product), shop, others))
         if dropped:
             note = "Đã bỏ câu không có trong dữ liệu: " + " / ".join(dropped)
             reason = (f"{reason} · {note}" if reason else note)[:300]

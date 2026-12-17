@@ -229,3 +229,30 @@ def test_connector_login_and_connect_use_the_studio_profile(studio):
     assert browser.calls == ["login", "open"]
     assert seen == [studio.data_dir / "tiktok-chrome-profile"]
     assert tiktok.status()["browser_open"] is True
+
+
+@pytest.mark.parametrize("next_time", ["2026-12-16T10:00:00.000000Z", "2026-12-15T10:00:00.000000Z"])
+def test_snapshot_generation_advances_when_clock_repeats_or_rewinds(studio, monkeypatch, next_time):
+    import sarae_agent.studio.service as service_module
+    monkeypatch.setattr(service_module, "timestamp", lambda: "2026-12-16T10:00:00.000000Z")
+    first = studio.import_tiktok_snapshot(ACCOUNT, [tiktok_row("Keep", product_id=801),
+                                                  tiktok_row("Removed", product_id=802)])
+    monkeypatch.setattr(service_module, "timestamp", lambda: next_time)
+    second = studio.import_tiktok_snapshot(ACCOUNT, [tiktok_row("Keep", product_id=801)])
+    assert second["account"]["last_synced_at"] > first["account"]["last_synced_at"]
+    rows = products(studio)
+    assert len(rows) == 2  # preserve the seller's saved product and links
+    latest = second["account"]["last_synced_at"]
+    assert [p["name"] for p in rows if p["last_synced_at"] == latest] == ["Keep"]
+
+
+def test_empty_snapshot_hides_saved_products_from_catalog_and_detail_jobs(studio, monkeypatch):
+    import sarae_agent.studio.service as service_module
+    monkeypatch.setattr(service_module, "timestamp", lambda: "2026-12-16T10:00:00.000000Z")
+    studio.import_tiktok_snapshot(ACCOUNT, [tiktok_row("Saved", product_id=803)])
+    assert len(studio.lineup([])["others"]) == 1
+    assert len(studio.detail_jobs()) == 1
+    studio.import_tiktok_snapshot(ACCOUNT, [])
+    assert len(products(studio)) == 1
+    assert studio.lineup([])["others"] == []
+    assert studio.detail_jobs() == []

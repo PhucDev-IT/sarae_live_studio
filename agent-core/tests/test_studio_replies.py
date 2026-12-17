@@ -650,3 +650,36 @@ def test_not_every_spoken_answer_opens_on_da(studio):
         desk._speak(desk._entries[0], desk._entries[0]["reply"])
     assert [c["text"] for c in speaker.calls] == ["Dạ, mẫu này shop còn màu đen với trắng nha.",
                                                   "Mẫu này shop còn màu đen với trắng nha."]
+
+
+def test_chat_rate_limit_retries_and_counts_success_only(studio):
+    studio.import_tiktok_snapshot(ACCOUNT, [])
+    sender = FakeTikTok("RATE_LIMITED")
+    desk = desk_for(studio, tiktok=sender)
+    pending = []
+    desk._later = lambda delay, action: pending.append((delay, action))
+    entry_id = desk.ingest(comment("giá?"), simulated=False)["id"]
+    desk.answer(desk._entry(desk._queue.popleft()))
+    desk.send_comment({"id": entry_id})
+    assert len(sender.calls) == 1 and pending[0][0] == 8.5
+    assert desk.stats["failed"] == 0
+    sender.status = "CONFIRMED"
+    pending.pop()[1]()
+    assert len(sender.calls) == 2 and desk.stats["commented"] == 1
+    assert desk.stats["failed"] == 0
+
+
+def test_chat_retry_does_not_send_after_deadline_or_close(studio):
+    studio.import_tiktok_snapshot(ACCOUNT, [])
+    sender = FakeTikTok("RATE_LIMITED")
+    clock = Clock()
+    desk = desk_for(studio, tiktok=sender, clock=clock)
+    pending = []
+    desk._later = lambda delay, action: pending.append(action)
+    entry_id = desk.ingest(comment("giá?"), simulated=False)["id"]
+    desk.answer(desk._entry(desk._queue.popleft()))
+    desk.send_comment({"id": entry_id})
+    clock.now += 10000
+    pending.pop()()
+    assert len(sender.calls) == 1
+    assert desk._entry(entry_id)["comment_delivery"]["status"] == "EXPIRED"
