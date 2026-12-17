@@ -75,13 +75,56 @@ def load_shop(service) -> dict:
         return {"policies": dict(DEFAULT["policies"]), "qa": []}
 
 
+def _plain_keyword(word: str) -> bool:
+    return word == fold(word)
+
+
+def keyword_span(text: str, keyword: str, gap: int = 2) -> tuple[int, ...] | None:
+    """Indices of the words of ``text`` that a shop keyword matches, or None.
+
+    Whole words only, case-insensitive. Accents count when the viewer typed them: the keyword "phai" (fade) matches
+    "phai"/"PHAI" but not "phải" in "phải không"; a comment typed without accents matches either way.
+    A keyword of several words matches when all its words appear, in any order, inside a window of its length plus
+    ``gap`` words: "phai màu" matches "Màu đen có phai ra màu trắng k ạ" and "màu có bị phai không" (live 11 Dec 2026:
+    the shop's "phai màu" answer was not used for "Màu đen có phai ra màu trắng k ạ")."""
+    kw = re.findall(r"\w+", unicodedata.normalize("NFC", keyword or "").lower())
+    tw = re.findall(r"\w+", unicodedata.normalize("NFC", text or "").lower())
+    if not kw or not tw:
+        return None
+    typed_with_accents = not all(_plain_keyword(t) for t in tw)
+    # a keyword of several words typed without any accents ("phai mau") is read loosely, its words together are
+    # specific enough; one toneless word ("phai") is taken as written
+    loose = len(kw) > 1 and all(_plain_keyword(k) for k in kw)
+
+    def same(k: str, t: str) -> bool:
+        # a viewer who types accents means them: "phải" in "phải không" is not the keyword "phai" (fade); a comment
+        # typed without accents ("mau den co phai k") matches either way
+        return fold(k) == fold(t) and (k == t or _plain_keyword(t) or loose or not typed_with_accents)
+
+    size = len(kw) + (gap if len(kw) > 1 else 0)
+    for i, first in enumerate(tw):
+        if not any(same(k, first) for k in kw):
+            continue
+        window = range(i, min(len(tw), i + size))
+        used: list[int] = []
+        for k in kw:
+            j = next((j for j in window if j not in used and same(k, tw[j])), None)
+            if j is None:
+                break
+            used.append(j)
+        else:
+            return tuple(sorted(used))
+    return None
+
+
+
 def qa_match(text: str, qa: list[dict]) -> dict | None:
     """The one Q&A entry whose keywords all appear in a short comment; None when zero or several match."""
     words = fold(text)
     if not words or len(words.split()) > QA_MAX_WORDS:
         return None
     padded = f" {words} "
-    hits = [item for item in qa if all(f" {fold(word)} " in padded for word in item["keywords"])]
+    hits = [item for item in qa if all(keyword_span(text, word) is not None for word in item["keywords"])]
     return hits[0] if len(hits) == 1 else None
 
 
@@ -154,17 +197,26 @@ def allowed_money(*sources) -> set[int]:
     return values
 
 
+_UNSURE = re.compile(r"\bchua (?:co (?:thong tin|chinh sach)|ro|xac nhan|xac dinh)\b")
+_SHOP_HISTORY = re.compile(r"\b(?:shop|ben em|ben shop)\b.*\b(?:chua co|khong co|chua thay)\b.*\b(?:don|ai mua|nguoi mua|danh gia|khieu nai)\b")
+
+
 def tidy_reply(reply: str, allowed: set[int]) -> tuple[str, list[str]]:
     """Drop the sentences that quote an unknown price, promise to check back or promise free shipping; keep the rest."""
     if not reply:
         return reply, []
     kept, dropped = [], []
+    dependent = False
     for sentence in re.split(r"(?<=[.!?…])\s+", reply):
         if not sentence.strip():
             continue
-        if FILLER.search(fold(sentence)) or money_values(sentence) - allowed or free_shipping_claim(sentence):
+        if (FILLER.search(fold(sentence)) or money_values(sentence) - allowed or free_shipping_claim(sentence)
+                or _UNSURE.search(fold(sentence)) or _SHOP_HISTORY.search(fold(sentence))
+                or (dependent and re.match(r"^(?:nen|vi|ma|thi|nhung|roi|la)\b", fold(sentence)))):
             dropped.append(sentence)
+            dependent = True
         else:
+            dependent = False
             kept.append(sentence)
     return " ".join(kept).strip(), dropped
 
