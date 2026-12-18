@@ -152,7 +152,7 @@ const draftKey = (draft: ShopDraft) => JSON.stringify({ policies: draft.policies
 /** Its own page: the shop owner fills it once, apart from the AI connection settings. */
 export function ShopKnowledgePanel({ disabled, visible, onNotice }: { disabled: boolean; visible: boolean; onNotice: (message: string) => void }) {
   return <>
-    <div className="studio-page-heading"><div><h1>Kiến thức shop</h1><p>Chính sách và câu trả lời sẵn của shop. AI dùng khi tư vấn khách trên LIVE; câu hỏi khớp Q&A được trả lời ngay.</p></div></div>
+    <div className="studio-page-heading"><div><h1>Kiến thức shop</h1><p>Chính sách và câu trả lời sẵn của shop. AI dùng khi tư vấn khách trên LIVE; câu khách hỏi khớp Q&A thì AI trả lời theo câu mẫu đó.</p></div></div>
     <ShopKnowledgeCard disabled={disabled} visible={visible} onNotice={onNotice} />
   </>
 }
@@ -201,7 +201,7 @@ function ShopKnowledgeCard({ disabled, visible, onNotice }: { disabled: boolean;
       </section>
       <section>
         <div className="studio-facts-heading"><strong>Hỏi đáp có sẵn</strong><span>{draft.qa.length}/{MAX_QA} câu · tối đa {MAX_KEYWORDS} từ khóa mỗi câu, cách nhau bằng dấu phẩy. Câu chỉ đúng với một sản phẩm thì thêm trong “Thông tin sản phẩm” của sản phẩm đó (trang Sản phẩm).</span></div>
-        <div className="studio-callout"><Zap size={16} /><span>Bình luận ngắn (tối đa 12 chữ) có đủ <strong>tất cả</strong> từ khóa của đúng <strong>một</strong> câu sẽ được trả lời ngay bằng câu đó, không cần chờ AI. Gõ có dấu hay không dấu đều được: “kiem hang” cũng khớp “kiểm hàng”. Nếu khớp nhiều câu hoặc bình luận dài hơn, AI sẽ tự trả lời dựa trên toàn bộ kiến thức ở đây.</span></div>
+        <div className="studio-callout"><Zap size={16} /><span>Mỗi từ khóa là một cách khách hay hỏi: bình luận có <strong>một</strong> từ khóa là khớp. AI đọc câu mẫu khớp, đúng ý khách thì trả lời theo câu đó, không đúng ý thì bỏ qua. Gõ có dấu hay không dấu đều được: “kiem hang” cũng khớp “kiểm hàng”. Khi AI tắt, Hỏi đáp không tự trả lời.</span></div>
         <QAEditor items={draft.qa} onChange={qa => setDraft({ ...draft, qa })} max={MAX_QA} disabled={locked} />
       </section>
       {error && <ErrorNotice message={error} />}

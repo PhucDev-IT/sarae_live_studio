@@ -1,10 +1,11 @@
-"""Shop knowledge: validation, instant Q&A matching, money parsing and the light check on AI replies."""
+"""Shop knowledge: validation, Q&A keyword hits (marked for the AI), money parsing and the light check on AI replies."""
 from __future__ import annotations
 
 import pytest
 
 from sarae_agent.studio.knowledge import (DEFAULT, MAX_ANSWER, MAX_KEYWORDS, MAX_POLICY, MAX_QA, POLICY_FIELDS,
-                                          allowed_money, fold, load_shop, money_values, qa_match,
+                                          allowed_money, fold, load_shop, money_values, qa_hits,
+                                          qa_prompt_context,
                                           shop_prompt_context, tidy_reply, validate_shop)
 from sarae_agent.studio.models import StudioError
 
@@ -101,41 +102,62 @@ def test_shop_prompt_context_uses_labels_and_skips_empty_parts():
     assert context == {"chinh_sach": None, "hoi_dap": [{"tu_khoa": ["ship"], "tra_loi": "2-4 ngày"}]}
 
 
-# --- qa_match --------------------------------------------------------------------------------
+# --- qa_hits ---------------------------------------------------------------------------------
 
 QA = [{"keywords": ["kiểm hàng"], "answer": "Bạn được kiểm hàng trước khi nhận ạ."},
       {"keywords": ["đổi", "size"], "answer": "Shop đổi size trong 3 ngày ạ."},
-      {"keywords": ["ship", "cod"], "answer": "Shop ship COD toàn quốc ạ."}]
+      {"keywords": ["ship", "cod"], "answer": "Shop ship COD toàn quốc ạ."},
+      {"keywords": ["phải không", "màu gì"], "answer": "Có nâu và đỏ đô ạ."}]
 
 
-@pytest.mark.parametrize("comment,answer", [
-    ("Kiểm hàng được không shop?", "Bạn được kiểm hàng trước khi nhận ạ."),
-    ("kiem hang dc ko", "Bạn được kiểm hàng trước khi nhận ạ."),
-    ("KIỂM HÀNG ko", "Bạn được kiểm hàng trước khi nhận ạ."),
-    ("size ko vừa đổi được ko", "Shop đổi size trong 3 ngày ạ."),
-    ("doi size duoc khong", "Shop đổi size trong 3 ngày ạ."),
+def answers(comment, qa=QA):
+    return [item["answer"] for item in qa_hits(comment, qa)]
+
+
+@pytest.mark.parametrize("comment,expected", [
+    ("Kiểm hàng được không shop?", [0]),
+    ("kiem hang dc ko", [0]),
+    ("KIỂM HÀNG ko", [0]),
+    ("đổi màu được không", [1]),            # ONE keyword is enough: keywords are alternative ways to ask
+    ("size M còn không", [1]),
+    ("ship tỉnh không", [2]),
+    ("có COD ko", [2]),
+    ("MAU GI vay shop", [3]),               # accents and case ignored
+    ("đổi size rồi kiểm hàng được không", [0, 1]),  # several entries, all hit, in their saved order
+    # No word limit any more: the AI decides whether a long comment is that question.
+    ("shop ơi cho mình hỏi là nếu nhận hàng rồi mà muốn kiểm hàng thì có được không ạ, mình ở xa", [0]),
 ])
-def test_qa_match_finds_the_one_entry(comment, answer):
-    assert qa_match(comment, QA)["answer"] == answer
+def test_qa_hits_takes_any_one_keyword(comment, expected):
+    assert answers(comment) == [QA[index]["answer"] for index in expected]
 
 
 @pytest.mark.parametrize("comment", [
-    "đổi size rồi kiểm hàng được không",  # two entries match
-    "shop ơi cho mình hỏi là nếu nhận hàng rồi mà muốn kiểm hàng thì có được không ạ",  # longer than 12 words
-    "ship tỉnh không",  # only part of the ship+cod keywords
-    "đổi màu được không",  # "đổi" without "size"
-    "kiểmhàng",  # keywords are whole words
+    "kiểmhàng",           # keywords are whole phrases
+    "shipping",           # "ship" is not inside "shipping"
+    "đổii màu",           # nor "đổi" inside "đổii"
+    "kiểm tra hàng",      # a phrase is whole: "kiểm hàng" is not "kiểm ... hàng"
+    "phải khônggg",       # "phải không" never ends inside a longer word
+    "phaiii không",       # nor starts inside one
     "", "???",
 ])
-def test_qa_match_returns_none(comment):
-    assert qa_match(comment, QA) is None
+def test_qa_hits_needs_whole_phrases(comment):
+    assert qa_hits(comment, QA) == []
 
 
-def test_qa_match_counts_words_after_folding_and_needs_whole_words():
-    twelve = "shop ơi cho mình hỏi chút là kiểm hàng được không"
-    assert len(fold(twelve).split()) <= 12 and qa_match(twelve, QA) is not None
-    assert qa_match("shipping cod", QA) is None  # "ship" is not "shipping"
-    assert qa_match("kiểm hàng", []) is None
+def test_qa_hits_returns_the_saved_entries_and_handles_no_qa():
+    assert qa_hits("kiểm hàng", []) == []
+    assert qa_hits("kiểm hàng ok", QA)[0] is QA[0]
+
+
+def test_qa_prompt_context_marks_only_hits_and_never_free_shipping():
+    qa = QA + [{"keywords": ["phí vận chuyển"], "answer": "Shop freeship toàn quốc ạ."}]
+    assert all("khop" not in item for item in qa_prompt_context(qa))          # no comment: as before
+    assert all("khop" not in item for item in qa_prompt_context(qa, "áo đẹp quá"))
+    context = qa_prompt_context(qa, "màu gì, phí vận chuyển bao nhiêu")
+    assert [item.get("khop") for item in context] == [None, None, None, True]  # the free-shipping one is never there
+    assert context[3] == {"tu_khoa": ["phải không", "màu gì"], "tra_loi": "Có nâu và đỏ đô ạ.", "khop": True}
+    shop = shop_prompt_context({"policies": EMPTY_POLICIES, "qa": QA}, "kiem hang dc k")
+    assert [item.get("khop") for item in shop["hoi_dap"]] == [True, None, None, None]
 
 
 # --- money -----------------------------------------------------------------------------------

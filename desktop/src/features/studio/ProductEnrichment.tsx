@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
-import { Download, ImagePlus, RefreshCw, Sparkles, X } from 'lucide-react'
+import { Download, ImagePlus, RefreshCw, Sparkles, Upload, X } from 'lucide-react'
 import { studioClient, type Product, type ProductAnalysis, type ProductDetail, type ProductFacts, type ShopQA } from '../../services/studio'
 import { ErrorNotice, errorMessage } from './ui'
-import { mergeProductInformation, productExportData } from './productInformation'
+import { mergeProductInformation, productExportData, productImportData, type ImportedInformation } from './productInformation'
 
 export function exportProducts(products: Product[], extra: Record<string, unknown> = {}) {
   const blob = new Blob([JSON.stringify(productExportData(products, extra), null, 2)], { type: 'application/json;charset=utf-8' })
@@ -55,10 +55,11 @@ async function readImage(file: File): Promise<string> {
   } finally { bitmap.close() }
 }
 
-export function ProductEnrichment({ product, description, facts, qa, busy, disabled, onBusy, onApply }: {
+export function ProductEnrichment({ product, description, facts, qa, busy, disabled, onBusy, onApply, onImport }: {
   /** `qa` is the unsaved draft, only so Xuất JSON matches what is on screen; AI fill never changes it. */
   product: Product; description: string; facts: ProductFacts; qa?: ShopQA[]; busy: boolean; disabled: boolean
   onBusy: (busy: boolean) => void; onApply: (description: string, facts: ProductFacts) => void
+  onImport?: (information: ImportedInformation) => void
 }) {
   const [detail, setDetail] = useState<ProductDetail | null>(null)
   const [analysis, setAnalysis] = useState<ProductAnalysis | null>(null)
@@ -103,6 +104,18 @@ export function ProductEnrichment({ product, description, facts, qa, busy, disab
     } catch (cause) { setError(errorMessage(cause)) }
     finally { onBusy(false); setWorking('') }
   }
+  const importFile = async (file: File | undefined) => {
+    if (!file || busy || !onImport) return
+    setError(''); setMessage(''); setMergeWarnings([])
+    try {
+      let data: unknown
+      try { data = JSON.parse(await file.text()) } catch { throw new Error('File không đọc được: cần file .json.') }
+      const information = productImportData(data, product)
+      onImport(information)
+      const parts = [information.description !== undefined && 'mô tả', information.facts && `${information.facts.sizes.length} size, ${Object.keys(information.facts.extras).length} thông tin thêm`, information.qa && `${information.qa.length} hỏi đáp`].filter(Boolean)
+      setMessage(`Đã nạp từ ${file.name}: ${parts.join(', ')}. Phần file không có được giữ nguyên. Kiểm tra rồi bấm Lưu thông tin.`)
+    } catch (cause) { setError(errorMessage(cause)) }
+  }
   const addImages = async (files: File[]) => {
     if (!files.length || busy) return
     if (images.length + files.length > 4) { setError('Chọn tối đa 4 ảnh.'); return }
@@ -116,7 +129,8 @@ export function ProductEnrichment({ product, description, facts, qa, busy, disab
 
   return <section className="studio-enrichment" aria-label="Lấy chi tiết và tự điền bằng AI">
     <div className="studio-enrichment-heading"><div><strong>Lấy chi tiết & tự điền bằng AI</strong><p>Đọc mô tả, màu, size và ảnh bảng size từ TikTok; hoặc thêm nguồn bên dưới.</p></div>
-      <button type="button" className="studio-button" disabled={busy} onClick={() => exportProducts([{ ...product, description, facts, qa: qa ?? product.qa }], { draft: true, detail, analysis, merge_warnings: mergeWarnings, source_text: text, uploaded_images: images.map(image => image.name) })}><Download size={15} />Xuất JSON</button></div>
+      <div className="studio-enrichment-actions"><button type="button" className="studio-button" disabled={busy} onClick={() => exportProducts([{ ...product, description, facts, qa: qa ?? product.qa }], { draft: true, detail, analysis, merge_warnings: mergeWarnings, source_text: text, uploaded_images: images.map(image => image.name) })}><Download size={15} />Xuất JSON</button>
+      {onImport && <label className={`studio-button${busy ? ' disabled' : ''}`} title="Thay phần mô tả, thông tin chi tiết hoặc hỏi đáp có trong file; phần file không có được giữ nguyên"><Upload size={15} />Nhập JSON<input type="file" accept="application/json,.json" disabled={busy} onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; void importFile(file) }} /></label>}</div></div>
     <label className="studio-field">Nội dung bổ sung<textarea rows={3} maxLength={20000} disabled={busy} placeholder="Dán mô tả, thông số, chính sách hoặc nội dung bảng size…" value={text} onChange={event => { setText(event.target.value); setAnalysis(null) }} /></label>
     <div className="studio-enrichment-images">{images.map((image, index) => <div key={`${index}-${image.name}`}><img src={image.data} alt={image.name} /><button type="button" disabled={busy} aria-label={`Bỏ ảnh ${image.name}`} onClick={() => { setImages(current => current.filter((_, i) => i !== index)); setAnalysis(null) }}><X size={14} /></button></div>)}</div>
     <div className="studio-enrichment-actions">

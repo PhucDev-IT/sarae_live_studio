@@ -1,8 +1,10 @@
 """What the shop tells its AI once, and the light check on every reply.
 
 - policies: the shop's own words on shipping, returns, inspection on delivery, payment. The AI may state them as facts.
-- qa: the shop's ready answers. A short comment that matches exactly ONE entry by its keywords is answered at once with
-  the shop's text (no AI call, no wait); every entry also reaches the AI as knowledge for longer comments.
+- qa: ready answers (the shop's, and each product's own). Each keyword is one way viewers ask that question, so a comment
+  holding ANY one of them (a whole phrase, accents ignored) hits the entry. Nothing is answered from a keyword alone
+  ("đỏ đô còn size M không" hits a colour entry yet asks about stock): hits are only marked for the AI (khop), which
+  answers with that entry when it really is the question and ignores it otherwise, as in sarae-ai-live-studio.
 - tidy_reply: viewers do not wait for a reviewer, so a reply is never held for one bad sentence. A sentence that quotes
   a price the data does not have, promises "shop sẽ kiểm tra / phản hồi", or promises free shipping (PM 9 Dec 2026), is
   dropped and the rest goes out. Only a reply with nothing left goes to the operator.
@@ -22,7 +24,7 @@ DEFAULT = {"policies": {field: "" for field in POLICY_FIELDS}, "qa": []}
 MAX_POLICY, MAX_QA, MAX_ANSWER, MAX_KEYWORDS = 600, 60, 300, 6
 # One product's own Q&A (shown in its "Thông tin sản phẩm cho AI" modal): a short list on top of the shop's.
 MAX_PRODUCT_QA = 20
-# A matched Q&A answers the whole comment, so only short comments take the instant path.
+# The fixed shipping-fee reply answers the whole comment, so only short comments take it (shipping_fee_question).
 QA_MAX_WORDS = 12
 
 
@@ -82,6 +84,18 @@ def load_shop(service) -> dict:
         return {"policies": dict(DEFAULT["policies"]), "qa": []}
 
 
+def qa_hits(text: str, qa: list[dict]) -> list[dict]:
+    """The Q&A entries with at least one keyword in ``text`` as a whole phrase, accents ignored: keywords are alternative
+    ways to ask, so one is enough ("màu gì" hits "Mau gi vay shop"; "ship" never hits "shipping"). No length limit:
+    the AI, not the match, decides whether the entry answers the comment."""
+    padded = f" {fold(text)} "
+    if not padded.strip():
+        return []
+    return [item for item in qa if any(f" {fold(word)} " in padded for word in item["keywords"] if fold(word))]
+
+
+# keyword_span (dev 0.4.4, accent-aware, small gaps) is kept but qa_hits does not use it yet: the merge of 18 Dec 2026
+# kept qa_hits' whole-phrase match; whether hits should use keyword_span per keyword is the owner's call.
 def _plain_keyword(word: str) -> bool:
     return word == fold(word)
 
@@ -138,29 +152,24 @@ def keyword_span(text: str, keyword: str, gap: int = 2) -> tuple[int, ...] | Non
     return None
 
 
-def qa_match(text: str, qa: list[dict]) -> dict | None:
-    """The one Q&A entry whose keywords all appear in a short comment; None when zero or several match."""
-    words = fold(text)
-    if not words or len(words.split()) > QA_MAX_WORDS:
-        return None
-    hits = [item for item in qa if all(keyword_span(text, word) is not None for word in item["keywords"])]
-    return hits[0] if len(hits) == 1 else None
-
-
-def shop_prompt_context(shop: dict) -> dict | None:
+def shop_prompt_context(shop: dict, comment: str | None = None) -> dict | None:
     # A free-shipping promise saved before the rule (PM 9 Dec 2026) is never given to the AI as a fact.
     policies = {POLICY_LABELS[field]: kept for field, value in shop["policies"].items()
                 if value and (kept := without_free_shipping(value))}
-    qa = qa_prompt_context(shop["qa"])
+    qa = qa_prompt_context(shop["qa"], comment)
     if not policies and not qa:
         return None
     return {"chinh_sach": policies or None, "hoi_dap": qa or None}
 
 
-def qa_prompt_context(qa: list[dict]) -> list[dict]:
-    """Ready answers as the AI reads them (shop's or one product's); a free-shipping answer is never among them."""
-    return [{"tu_khoa": item["keywords"], "tra_loi": item["answer"]} for item in qa
-            if not free_shipping_claim(item["answer"])]
+def qa_prompt_context(qa: list[dict], comment: str | None = None) -> list[dict]:
+    """Ready answers as the AI reads them (shop's or one product's); a free-shipping answer is never among them. With
+    the viewer's ``comment``, the entries it hits (qa_hits) carry "khop": true; the key is left out otherwise, so a
+    prompt without hits reads as before."""
+    hits = qa_hits(comment, qa) if comment else []
+    return [{"tu_khoa": item["keywords"], "tra_loi": item["answer"],
+             **({"khop": True} if any(item is hit for hit in hits) else {})}
+            for item in qa if not free_shipping_claim(item["answer"])]
 
 
 # --- light check ---------------------------------------------------------------------------

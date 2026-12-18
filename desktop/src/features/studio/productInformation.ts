@@ -1,4 +1,4 @@
-import type { Product, ProductFacts, SizeRow } from '../../services/studio'
+import type { Product, ProductFacts, ShopQA, SizeRow } from '../../services/studio'
 
 /** Sizing by the waist needs a waist on every row; one end is enough ("eo dưới 70" is S). Mirrors the core validator. */
 export const hasWaistEverywhere = (sizes: SizeRow[]) => sizes.length > 0 && sizes.every(row => row.waist_min != null || row.waist_max != null)
@@ -45,5 +45,50 @@ export function productExportData(products: Product[], extra: Record<string, unk
   return {
     schema: 'sarae.product-information', version: 1, exported_at: new Date().toISOString(),
     products: products.map(({ thumbnail_url: _thumbnail, ...product }) => product), ...extra,
+  }
+}
+
+/** Only what the file has: a part the file leaves out keeps what the owner already wrote (a Q&A-only file keeps the size chart). */
+export type ImportedInformation = { description?: string; facts?: ProductFacts; qa?: ShopQA[] }
+type Target = Pick<Product, 'id' | 'tiktok_product_id'>
+
+const record = (value: unknown): Record<string, unknown> | null => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
+const text = (value: unknown) => typeof value === 'string' ? value : ''
+const texts = (value: unknown) => Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
+
+/** The description, facts and Q&A of one product from a JSON file: this app's "Xuất JSON" file (the entry of this
+ *  product, or its only entry) or a plain {description, facts, qa}. Only the shape is read here; the Core checks the
+ *  values when the owner saves. Throws an Error with a message for the owner. */
+export function productImportData(data: unknown, target: Target): ImportedInformation {
+  const root = record(data)
+  if (!root) throw new Error('File không phải thông tin sản phẩm (cần một đối tượng JSON).')
+  let entry = root
+  if (Array.isArray(root.products)) {
+    const products = root.products.map(record).filter((item): item is Record<string, unknown> => !!item)
+    const same = products.find(item => item.id === target.id || (!!target.tiktok_product_id && item.tiktok_product_id === target.tiktok_product_id))
+    if (!same && products.length !== 1) throw new Error('Trong file không có sản phẩm này.')
+    entry = same ?? products[0]
+  }
+  const tiktok = text(entry.tiktok_product_id)
+  if (tiktok && target.tiktok_product_id && tiktok !== target.tiktok_product_id) throw new Error('File này là của sản phẩm TikTok khác.')
+  if (!('description' in entry) && !('facts' in entry) && !('qa' in entry)) throw new Error('File không có mô tả, thông tin chi tiết hay hỏi đáp.')
+  const facts = record(entry.facts) ?? {}
+  const extras = record(facts.extras) ?? {}
+  return {
+    ...('description' in entry ? { description: text(entry.description) } : {}),
+    ...(record(entry.facts) ? { facts: {
+      sizes: Array.isArray(facts.sizes) ? facts.sizes.map(record).filter((row): row is Record<string, unknown> => !!row).map(row => ({
+        size: text(row.size), note: text(row.note),
+        weight_min: typeof row.weight_min === 'number' ? row.weight_min : null, weight_max: typeof row.weight_max === 'number' ? row.weight_max : null,
+        height_min: typeof row.height_min === 'number' ? row.height_min : null, height_max: typeof row.height_max === 'number' ? row.height_max : null,
+        // waist / bust columns (0.4.4) only when the file has them, as the core stores them
+        ...Object.fromEntries((['waist_min', 'waist_max', 'bust_min', 'bust_max'] as const).filter(key => typeof row[key] === 'number').map(key => [key, row[key] as number])),
+      })) : [],
+      colors: texts(facts.colors), material: text(facts.material), shipping: text(facts.shipping), notes: text(facts.notes),
+      extras: Object.fromEntries(Object.entries(extras).filter(([, value]) => typeof value === 'string')) as Record<string, string>,
+      ...(facts.pre_order === true ? { pre_order: true } : {}),
+      ...(facts.size_by === 'waist' ? { size_by: 'waist' as const } : {}),
+    } } : {}),
+    ...(Array.isArray(entry.qa) ? { qa: entry.qa.map(record).filter((item): item is Record<string, unknown> => !!item).map(item => ({ keywords: texts(item.keywords), answer: text(item.answer) })) } : {}),
   }
 }

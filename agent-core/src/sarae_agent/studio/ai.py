@@ -119,7 +119,9 @@ def validate_config(params: dict, current: dict) -> dict:
             "max_output_tokens": tokens, "temperature": float(temperature)}
 
 
-def product_prompt_context(product: dict | None) -> dict | None:
+def product_prompt_context(product: dict | None, comment: str | None = None) -> dict | None:
+    """The product as the AI reads it. With the viewer's ``comment``, its hoi_dap entries that the comment hits carry
+    "khop": true (knowledge.qa_prompt_context)."""
     if product is None:
         return None
     stock = product.get("stock_num")
@@ -137,7 +139,7 @@ def product_prompt_context(product: dict | None) -> dict | None:
     qa = product.get("qa")
     qa = qa_prompt_context([item for item in qa if isinstance(item, dict) and isinstance(item.get("answer"), str)
                             and isinstance(item.get("keywords"), list)]
-                           if isinstance(qa, list) else [])
+                           if isinstance(qa, list) else [], comment)
     if qa:
         context["hoi_dap"] = qa
     variants = _variant_rows(product.get("variants"))
@@ -345,9 +347,12 @@ def reply_prompt(comment: str, username: str, product: dict | None, *, shop: dic
         "Câu cũ hỏi về mẫu khác thì không áp dữ kiện của mẫu đó cho PRODUCT.\n"
         "10. SHOP.chinh_sach là lời của chính shop (giao hàng, đổi trả, kiểm hàng, thanh toán): dùng như dữ kiện chắc chắn "
         "(trừ khách phàn nàn đơn chậm: làm theo 2c), "
-        "needs_review = false. SHOP.hoi_dap là câu trả lời mẫu của shop: khi khách hỏi đúng ý đó thì trả lời theo nội dung ấy. "
-        "PRODUCT.hoi_dap là câu trả lời mẫu riêng của mẫu đang LIVE: khách hỏi đúng ý đó thì trả lời theo nội dung ấy; "
-        "cùng một ý mà PRODUCT.hoi_dap và SHOP.hoi_dap nói khác nhau thì theo PRODUCT.hoi_dap.\n"
+        "needs_review = false. SHOP.hoi_dap là câu trả lời mẫu của shop, PRODUCT.hoi_dap là câu trả lời mẫu riêng của mẫu "
+        "đang LIVE; tu_khoa là các cách khách hay hỏi câu đó. Mục có khop = true là câu khách CÓ THỂ đang hỏi (bình luận "
+        "chứa một từ khóa của nó): khách thật sự hỏi đúng ý đó thì trả lời theo tra_loi (được rút gọn, KHÔNG thêm dữ kiện "
+        "mới), needs_review = false; không đúng ý (ví dụ 'đỏ đô còn size M không' có chữ 'đỏ đô' nhưng là hỏi còn hàng) "
+        "thì bỏ qua mục đó và trả lời theo các quy tắc khác. Mục không có khop vẫn dùng được khi khách hỏi đúng ý đó. "
+        "Cùng một ý mà PRODUCT.hoi_dap và SHOP.hoi_dap nói khác nhau thì theo PRODUCT.hoi_dap.\n"
         "10b. Khách CHƯA đặt hỏi bao lâu thì nhận hàng: 'đặt nào có', 'đặt bao giờ có', 'nào nhận được', 'mấy hôm có', "
         "'đặt miền nam/hà nội/sài gòn nào có', 'ship mấy ngày'. 'nào có' ở đây là BAO GIỜ CÓ HÀNG, không phải hỏi còn size "
         "hay màu nào. Trả lời thời gian giao theo SHOP (chinh_sach hoặc hoi_dap; khách nói vùng nào mà SHOP có thời gian "
@@ -381,7 +386,8 @@ def reply_prompt(comment: str, username: str, product: dict | None, *, shop: dic
         "Trả về một JSON object duy nhất: intent (một trong " + ", ".join(INTENTS) + "), reply, "
         "needs_review (boolean), reason (ngắn, nêu dữ kiện đã dùng hoặc còn thiếu)."
     )
-    context = product_prompt_context(product)
+    # The comment marks the product's hoi_dap entries it hits (khop); the shop's come marked from StudioAI.reply.
+    context = product_prompt_context(product, comment)
     data = {"COMMENT": comment, "USERNAME": username or None, "PRODUCT": context}
     if context and context.get("khoang_gia"):
         # Varied on purpose: the same range said over and over sounds scripted on LIVE.
@@ -644,7 +650,8 @@ class StudioAI:
         if not isinstance(username, str) or len(username) > 100:
             raise StudioError("VALIDATION_ERROR", "username is invalid.", {"field": "username"})
         product = self.service.product_context(params["product_id"]) if params.get("product_id") else None
-        shop = shop_prompt_context(load_shop(self.service))
+        # Q&A entries the comment hits are marked (khop) for the AI to judge; none is ever sent from a keyword alone.
+        shop = shop_prompt_context(load_shop(self.service), comment)
         facts = product.get("facts") if product and isinstance(product.get("facts"), dict) else {}
         # Weight picks the size, height adjusts it; computed here because comparing ranges is where models slip.
         advice = advice_for(comment, history, facts.get("sizes"), size_by=facts.get("size_by"),

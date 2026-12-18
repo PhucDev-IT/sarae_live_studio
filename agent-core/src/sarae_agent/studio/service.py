@@ -269,7 +269,7 @@ class StudioService:
         return context
 
     def product_qa(self, product_id: str) -> list[dict]:
-        """One product's own ready answers, for the instant reply path (no variants or settings read); [] when none."""
+        """One product's own ready answers alone (no variants or settings read); [] when none."""
         with self._lock:
             self._ensure_open()
             row = self._storage.connection.execute("SELECT qa FROM products WHERE id = ?",

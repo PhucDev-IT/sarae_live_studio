@@ -1,34 +1,32 @@
-from sarae_agent.studio.knowledge import allowed_money, keyword_span, qa_match, tidy_reply
+from sarae_agent.studio.knowledge import allowed_money, keyword_span, tidy_reply
 
 
+# Q&A no longer answers from keywords (merge of 18 Dec 2026: qa_hits marks hits for the AI). These dev tests now pin
+# keyword_span itself, the match qa_match used per keyword.
 def test_qa_phrase_matches_reordered_words_with_small_gaps():
-    qa = [{"keywords": ["phai màu"], "answer": "Giặt riêng nha."}]
-    assert qa_match("Màu đen có phai ra màu trắng k ạ", qa) == qa[0]
-    assert qa_match("màu có bị phai không", qa) == qa[0]
-    assert qa_match("phai áo này khá đẹp màu", qa) is None
+    assert keyword_span("Màu đen có phai ra màu trắng k ạ", "phai màu") is not None
+    assert keyword_span("màu có bị phai không", "phai màu") is not None
+    assert keyword_span("phai áo này khá đẹp màu", "phai màu") is None
 
 
 def test_accented_phai_is_not_fading():
-    qa = [{"keywords": ["phai màu"], "answer": "Giặt riêng nha."}]
-    assert qa_match("màu này phải không", qa) is None                 # typed with accents: "phải" is not "phai"
-    assert qa_match("mau nay co phai khong", qa) == qa[0]             # typed without: either way
+    assert keyword_span("màu này phải không", "phai màu") is None                 # typed with accents: "phải" is not "phai"
+    assert keyword_span("mau nay co phai khong", "phai màu") is not None             # typed without: either way
 
 
 # --- review 17 Dec 2026 ----------------------------------------------------------------------------------------------
 def test_an_unaccented_keyword_matches_the_folded_comment_as_on_dev():
     # dev 7f17c26 folded both sides: a shop's "doi" answered "Shop có đổi được không"; the port had lost it
-    qa = [{"keywords": ["doi"], "answer": "Đổi trả 7 ngày ạ."}]
-    assert qa_match("Shop có đổi được không", qa) == qa[0]
-    assert qa_match("có doi dc ko", qa) == qa[0]
+    assert keyword_span("Shop có đổi được không", "doi") is not None
+    assert keyword_span("có doi dc ko", "doi") is not None
     assert keyword_span("Shop có đổi được không", "doi") == (2,)
 
 
 def test_an_unaccented_phrase_must_come_in_order():
-    qa = [{"keywords": ["phai mau"], "answer": "Không phai màu ạ."}]
-    assert qa_match("màu này phải không", qa) is None                 # "mau ... phai": the other order
-    assert qa_match("áo có bị phai màu không", qa) == qa[0]
-    assert qa_match("Màu đen có phai ra màu trắng k ạ", qa) == qa[0]  # in order, one word between
-    assert qa_match("phai áo này khá đẹp màu", qa) is None            # too far apart
+    assert keyword_span("màu này phải không", "phai mau") is None                 # "mau ... phai": the other order
+    assert keyword_span("áo có bị phai màu không", "phai mau") is not None
+    assert keyword_span("Màu đen có phai ra màu trắng k ạ", "phai mau") is not None  # in order, one word between
+    assert keyword_span("phai áo này khá đẹp màu", "phai mau") is None            # too far apart
 
 
 def test_shop_history_claims_go_but_answers_about_what_the_shop_has_stay():
