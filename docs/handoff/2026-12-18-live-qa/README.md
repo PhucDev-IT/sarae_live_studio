@@ -93,3 +93,30 @@ Cả video nói về MỘT sản phẩm: `79 -[ Sét 3 Chi Tiết ] Áo Ghile C�
 - `dev` = merge `feat/qa-keywords-ai-decides` (15b55e9: test 1419 pass, typecheck sạch, test:products 9/9)
   + merge `feat/qa-before-quick` (Q&A khớp → AI quyết trước câu nhanh; test 1420 pass) — đã push.
 - Còn câu (1) chưa có quyết định của user: khớp từ khóa nguyên cụm (đang dùng) hay `keyword_span` của 0.4.4.
+
+## Subagent: kiểm tra desktop + review keyword_span (2026-12-18)
+
+Worktree `.claude/worktrees/qa-keyword-span` (nhánh `feat/qa-keyword-span`, chưa commit). Không chạy pytest (agent khác đang chạy).
+
+**Lệnh và kết quả (trong `desktop/`)**
+- `npm ci` (worktree chưa có node_modules): OK.
+- `npm run typecheck` (`tsc -b`): pass, 0 lỗi.
+- `npm run test:products`: 9/9 pass, 0 fail.
+
+**Review `git diff` (qa_hits dùng keyword_span) — không thấy lỗi thật**
+- Từ khóa rỗng / chỉ dấu câu (`"???"`): bị lọc bởi `if fold(word)`, keyword_span cũng trả None → không khớp. Bình luận rỗng / `None`: `fold(text or "")` trả `[]`.
+- Chữ "đ" và chữ hoa: keyword_span dùng `.lower()` + so `fold()` (đ→d) → "Đổi Size" khớp "doi size dc ko", "đổi size" khớp "ĐỔI SIZE ĐƯỢC KO" (đã thử bằng python của venv, không pytest).
+- Caller: `replies.py::_qa_hit` truyền `entry["comment"]` + lọc câu freeship như cũ; `qa_prompt_context` chỉ gọi khi có comment. Kiểu trả về không đổi → không ảnh hưởng.
+- Lưu ý (đúng thiết kế, không phải lỗi): từ khóa trộn có dấu và không dấu như "kiem hàng" KHÔNG khớp "kiểm hàng" khi khách gõ có dấu, vì chữ không dấu trong từ khóa có dấu được hiểu đúng như gõ ("phai màu" không khớp "phải", review 17/12). Từ khóa có dấu thì các chữ có thể đảo thứ tự trong cửa sổ ("hàng kiểm" khớp "kiểm hàng"); AI vẫn quyết định có dùng câu mẫu hay không.
+
+**Chữ trên UI**
+- `ProductsPanel.tsx`, `QAEditor.tsx`: không còn câu nói "khớp nguyên cụm" hay "có dấu hay không dấu đều được" → không sửa. Gợi ý mới ở `AIPanel.tsx` đúng với hành vi.
+
+**File đã sửa:** chỉ file README này.
+
+## User quyết câu (1): "Chuyển sang 0.4.4" — nhánh `feat/qa-keyword-span` (worktree `.claude/worktrees/qa-keyword-span`, từ dev de19dbb)
+- `knowledge.qa_hits` khớp từng từ khóa bằng `keyword_span` (từ nguyên, chen tối đa 2 chữ, khách gõ có dấu thì dấu phải đúng,
+  từ khóa lưu không dấu so không dấu). Test mới `test_qa_hits_matches_as_the_old_app`; dòng hướng dẫn AIPanel.tsx sửa theo.
+- Kết quả: pytest 1428 pass; typecheck sạch; test:products 9/9 (subagent, mục trên).
+- Lưu ý: từ khóa trộn có dấu/không dấu ("kiem hàng") không khớp khách gõ có dấu "kiểm hàng" → nên gõ từ khóa có dấu đầy đủ hoặc không dấu hết.
+- Đã commit trên nhánh; CHƯA merge vào dev (chờ user).

@@ -201,7 +201,7 @@ function ShopKnowledgeCard({ disabled, visible, onNotice }: { disabled: boolean;
       </section>
       <section>
         <div className="studio-facts-heading"><strong>Hỏi đáp có sẵn</strong><span>{draft.qa.length}/{MAX_QA} câu · tối đa {MAX_KEYWORDS} từ khóa mỗi câu, cách nhau bằng dấu phẩy. Câu chỉ đúng với một sản phẩm thì thêm trong “Thông tin sản phẩm” của sản phẩm đó (trang Sản phẩm).</span></div>
-        <div className="studio-callout"><Zap size={16} /><span>Mỗi từ khóa là một cách khách hay hỏi: bình luận có <strong>một</strong> từ khóa là khớp. AI đọc câu mẫu khớp, đúng ý khách thì trả lời theo câu đó, không đúng ý thì bỏ qua. Gõ có dấu hay không dấu đều được: “kiem hang” cũng khớp “kiểm hàng”. Khi AI tắt, Hỏi đáp không tự trả lời.</span></div>
+        <div className="studio-callout"><Zap size={16} /><span>Mỗi từ khóa là một cách khách hay hỏi: bình luận có <strong>một</strong> từ khóa là khớp. AI đọc câu mẫu khớp, đúng ý khách thì trả lời theo câu đó, không đúng ý thì bỏ qua. Khách chen thêm vài chữ vẫn khớp: “kiểm hàng” khớp “kiểm tra hàng”. Khách gõ không dấu vẫn khớp; gõ có dấu thì dấu phải đúng: “váy” không khớp “vậy”. Khi AI tắt, Hỏi đáp không tự trả lời.</span></div>
         <QAEditor items={draft.qa} onChange={qa => setDraft({ ...draft, qa })} max={MAX_QA} disabled={locked} />
       </section>
       {error && <ErrorNotice message={error} />}

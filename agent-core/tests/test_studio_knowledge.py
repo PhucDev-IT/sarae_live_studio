@@ -126,6 +126,9 @@ def answers(comment, qa=QA):
     ("đổi size rồi kiểm hàng được không", [0, 1]),  # several entries, all hit, in their saved order
     # No word limit any more: the AI decides whether a long comment is that question.
     ("shop ơi cho mình hỏi là nếu nhận hàng rồi mà muốn kiểm hàng thì có được không ạ, mình ở xa", [0]),
+    # keyword_span (0.4.4, owner 18 Dec 2026): up to two words may come between the keyword's words
+    ("kiểm tra hàng được không", [0]),
+    ("cho kiểm hết hàng ko", [0]),
 ])
 def test_qa_hits_takes_any_one_keyword(comment, expected):
     assert answers(comment) == [QA[index]["answer"] for index in expected]
@@ -135,13 +138,29 @@ def test_qa_hits_takes_any_one_keyword(comment, expected):
     "kiểmhàng",           # keywords are whole phrases
     "shipping",           # "ship" is not inside "shipping"
     "đổii màu",           # nor "đổi" inside "đổii"
-    "kiểm tra hàng",      # a phrase is whole: "kiểm hàng" is not "kiểm ... hàng"
+    "kiểm xong rồi mới nhận hàng",  # too far apart
     "phải khônggg",       # "phải không" never ends inside a longer word
     "phaiii không",       # nor starts inside one
     "", "???",
 ])
 def test_qa_hits_needs_whole_phrases(comment):
     assert qa_hits(comment, QA) == []
+
+
+SET_QA = [{"keywords": ["váy ngắn không"], "answer": "váy"}, {"keywords": ["còn hàng"], "answer": "còn"},
+          {"keywords": ["màu đen"], "answer": "đen"}, {"keywords": ["kiem hang"], "answer": "kiểm"}]
+
+
+@pytest.mark.parametrize("comment,expected", [
+    ("váy này có ngắn không shop", ["váy"]),     # words in between, as viewers write
+    ("còn mẫu này hàng không", ["còn"]),
+    ("vay ngan khong", ["váy"]),                  # typed without accents: matches either way
+    ("sao vậy shop ngắn không", []),              # typed with accents: "vậy" is not "váy"
+    ("bao giờ đến màu nào", []),                  # nor "đến" "đen"
+    ("Shop cho kiểm hàng không", ["kiểm"]),       # a keyword saved without accents matches accent-folded
+])
+def test_qa_hits_matches_as_the_old_app(comment, expected):
+    assert answers(comment, SET_QA) == expected
 
 
 def test_qa_hits_returns_the_saved_entries_and_handles_no_qa():
