@@ -272,3 +272,38 @@ def test_answer_is_cut_to_the_chat_box_at_a_sentence_or_word():
     cut = fit_comment("Shop xin lỗi mình vì đơn chậm ạ, đơn đang quá tải nên shop gửi sớm nhất có thể nha", 30)
     assert len(cut) <= 30 and cut.endswith("…") and cut == "Shop xin lỗi mình vì đơn chậm…"
     assert fit_comment("abc", 1) == ""
+
+
+# --- the 100-character box (live 11 Dec 2026: no maxlength on the box, a 112-character answer was refused) -------
+def test_a_long_answer_fits_the_box_even_without_maxlength():
+    from sarae_agent.tiktok_chat_sender import BOX_LIMIT, fit_comment, units
+    s = ("Bùn Ngủ ơi, phần hở bụng shop chưa có thông tin để tư vấn chính xác, "
+         "mình xem hình set ở giỏ số 1 giúp shop nha.")
+    out = fit_comment(s, BOX_LIMIT)
+    assert units(out) <= BOX_LIMIT and out.endswith("…") and not out.startswith(" ")
+
+
+def test_an_emoji_counts_two_like_the_browser():
+    from sarae_agent.tiktok_chat_sender import fit_comment, units
+    assert units("😴") == 2
+    assert units(fit_comment("ab 😴 cd ef gh", 7)) <= 7
+
+
+def test_box_without_maxlength_is_cut_to_box_limit():
+    from sarae_agent.tiktok_chat_sender import BOX_LIMIT, units
+
+    class Box:
+        def get_attribute(self, name, timeout=None):
+            return None
+
+    long = "Mình 55kg mặc size M vừa đẹp nha. " * 5
+    assert units(ChatSender(outbox=ChatOutbox())._fit(Box(), long, 0)) <= BOX_LIMIT
+
+
+# --- the LIVE Console of 14 Dec 2026 ---------------------------------------------------------------------------
+def test_suggestion_panel_is_not_a_mention_list_candidate():
+    """The always-visible "Đề xuất" panel (class "...suggestionContainer...") must not match a mention_list selector
+    that matches on "suggest" (the @ popup is accepted only when it holds the viewer's exact @username)."""
+    suggest = [s for s in DEFAULT_SELECTORS["mention_list"] if "suggest" in s.casefold()]
+    assert suggest and all("suggestionContainer" in s for s in suggest)
+    assert any("overflow-y" in s for s in DEFAULT_SELECTORS["chat_list"])  # the panel's scrolling area

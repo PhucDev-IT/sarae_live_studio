@@ -7,6 +7,7 @@ import logging
 import math
 import os
 import shutil
+from datetime import datetime, timedelta
 import sqlite3
 import stat
 import subprocess
@@ -297,7 +298,7 @@ class StudioService:
             rows = self._storage.connection.execute(
                 """SELECT p.id, p.tiktok_product_id, p.last_synced_at, s.value AS detail FROM products p
                    LEFT JOIN settings s ON s.key = 'product_detail:' || p.id
-                   WHERE p.tiktok_product_id IS NOT NULL AND p.last_synced_at = (SELECT MAX(last_synced_at) FROM products)
+                   WHERE p.tiktok_product_id IS NOT NULL AND p.last_synced_at = (SELECT MAX(last_synced_at) FROM tiktok_accounts)
                    ORDER BY p.name COLLATE NOCASE, p.id""").fetchall()
         jobs = []
         for row in rows:
@@ -305,7 +306,13 @@ class StudioService:
                 detail = json.loads(row["detail"]) if row["detail"] else {}
             except ValueError:
                 detail = {}
-            read_at = detail.get("read_at") if isinstance(detail, dict) else None
+            if not isinstance(detail, dict):
+                detail = {}
+            # A read belongs to the snapshot generation it was saved under (synced_at). The generation can be ahead
+            # of the real clock after a backward clock tick, so read_at alone would ask for the same page forever.
+            read_at = detail.get("read_at")
+            if detail.get("synced_at") == row["last_synced_at"]:
+                continue
             if not isinstance(read_at, str) or read_at < row["last_synced_at"]:
                 jobs.append({"id": row["id"], "tiktok_product_id": row["tiktok_product_id"]})
         return jobs
@@ -328,7 +335,7 @@ class StudioService:
             # (never deleted) but must not be offered to viewers.
             rows = self._storage.connection.execute(
                 "SELECT id FROM products WHERE tiktok_product_id IS NOT NULL AND last_synced_at = "
-                "(SELECT MAX(last_synced_at) FROM products) ORDER BY name COLLATE NOCASE, id").fetchall()
+                "(SELECT MAX(last_synced_at) FROM tiktok_accounts) ORDER BY name COLLATE NOCASE, id").fetchall()
             other_ids = [row["id"] for row in rows if row["id"] != exclude_id and row["id"] not in session_ids]
             other_ids = other_ids[:max(0, limit - len(session_ids))]
             return {"session": [self.product_context(product_id) for product_id in session_ids],
@@ -344,6 +351,18 @@ class StudioService:
         except ValueError:
             value = None
         return value if isinstance(value, dict) else dict(default)
+
+    def save_product_detail(self, product_id: str, detail: dict) -> dict:
+        """Store a product page read, stamped with the catalog snapshot generation it belongs to."""
+        with self._lock:
+            self._ensure_open()
+            row = self._storage.connection.execute(
+                "SELECT last_synced_at FROM products WHERE id = ?", (product_id,)).fetchone()
+            record = dict(detail)
+            if row is not None and row["last_synced_at"]:
+                record["synced_at"] = row["last_synced_at"]
+            self.set_setting("product_detail:" + product_id, record)
+            return record
 
     def set_setting(self, key: str, value: dict) -> None:
         with self._lock:
@@ -952,6 +971,14 @@ class StudioService:
             try:
                 now, created, updated, stale = timestamp(), 0, 0, []
                 with self._storage.transaction() as connection:
+                    # Snapshot timestamps are generation markers for the reply catalog. Windows clocks may repeat
+                    # a microsecond (or move backwards); never let a removed product share the latest generation.
+                    previous = connection.execute(
+                        "SELECT MAX(last_synced_at) FROM (SELECT last_synced_at FROM tiktok_accounts "
+                        "UNION ALL SELECT last_synced_at FROM products)").fetchone()[0]
+                    if previous and now <= previous:
+                        now = (datetime.fromisoformat(previous.replace("Z", "+00:00")) + timedelta(microseconds=1)
+                               ).isoformat(timespec="microseconds").replace("+00:00", "Z")
                     for item in products:
                         row = connection.execute(
                             """SELECT id, image_url, thumbnail FROM products

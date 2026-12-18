@@ -62,3 +62,36 @@ Code xong, chưa commit. Còn: ghi P022 vào Studio (chờ user cho phép chạy
 - Bước 4 test (tiếp): test_studio_product_qa.py (desk: Q&A → AI; AI tắt chỉ phí ship; `test_the_ai_sees_which_qa_the_comment_hits`
   khop cho PRODUCT + SHOP, Q&A sản phẩm không ghim không vào prompt) và test_studio_replies.py đã sửa. Còn: chạy toàn bộ suite.
 - **Backend XONG** (2026-12-17): `cd agent-core && uv run pytest -q` = 1128 passed. Chưa commit (chờ điều phối/user).
+
+## Giai đoạn 3 — gộp với dev 0.4.4 (2026-12-18)
+- Giai đoạn 2 đã commit trên `feat/qa-keywords-ai-decides` = `e1d143a` (gốc `2c29138`).
+- `dev` = `a66a014` (0.4.4: port 16/12 — `quick_replies.py` mới, `knowledge.py`/`replies.py`/`ai.py`/`sizing.py` sửa nhiều,
+  migration 12 = cột `products.qa` đã có trong 0.4.4). Cần merge `dev` vào nhánh này, giữ quyết định giai đoạn 2.
+- Ghi P022 vào Studio thật: lõi 0.4.3 chạy được ở cổng 8797 nhưng API trả `LICENSE_REQUIRED` (cổng kiểm license, KHÔNG
+  được lách). Lõi đó đã tắt. Hướng còn lại: user dùng nút "Nhập JSON" (sau khi có bản build chứa nhánh này) với
+  `p022-set-ni.json`, hoặc nhập tay trên 0.4.4.
+- [ ] Merge `dev` vào `feat/qa-keywords-ai-decides` (subagent), test xanh
+- [ ] Điều phối kiểm tra, commit merge, merge vào `dev` (chờ user)
+
+### Nhật ký merge (subagent ghi)
+- 2026-12-18 bước 1: đã chạy `git merge dev --no-commit --no-ff` (dev = a66a014). Xung đột 3 file: `agent-core/src/sarae_agent/studio/knowledge.py`,
+  `agent-core/src/sarae_agent/studio/replies.py`, `desktop/src/features/studio/productInformation.ts`. Các file khác tự gộp (ai.py, test_studio_replies.py,
+  productInformation.test.ts tự gộp — cần kiểm lại). Dev vẫn trả lời ngay Q&A bằng `qa_match` (AND, dùng `keyword_span`) → giữ quyết định nhánh này (bỏ).
+- bước 2 (đã sửa xung đột, CHƯA `git add`, chưa chạy test):
+  - `knowledge.py`: giữ `qa_hits` (cụm trọn trên `fold`, khớp MỘT từ khóa) + giữ `_plain_keyword`/`keyword_span` của dev (không dùng cho Q&A nữa);
+    bỏ `qa_match` (AND). → CẦN USER QUYẾT: `qa_hits` có nên dùng `keyword_span` cho từng từ khóa không (xem báo cáo).
+  - `replies.py`: import quick_replies của dev; `ingest()` AI tắt → bỏ qua trừ `shipping_fee_question` HOẶC `host_action_request`;
+    `answer()`: phí ship → `_quick` (dev) → AI tắt thì bỏ qua → AI (không còn nhánh Q&A trả ngay).
+  - `productInformation.ts`: import gộp `ShopQA, SizeRow` + `hasWaistEverywhere` (dev); `productImportData` nay đọc thêm waist/bust và `size_by: 'waist'` (+ test).
+  - Còn: sửa `tests/test_studio_reply_port.py` (dev test `qa_match`) → chuyển sang `keyword_span`; chạy pytest/typecheck/test:products; kiểm p022.
+- bước 3: `tests/test_studio_reply_port.py` (dev) chuyển các assert `qa_match` → `keyword_span` (cùng nghĩa 1 từ khóa); `tests/test_studio_replies.py`
+  test dev `test_the_shops_qa_and_the_shipping_line_come_before_the_instant_lines` đổi thành `..._the_shops_qa_is_never_sent_at_once`
+  (Q&A shop "còn hàng" không gửi ngay nữa → câu nhanh còn hàng của dev trả lời trước). `uv run pytest -q` = 1419 passed. Còn: desktop + p022 + git add.
+- bước 4 (XONG, 2026-12-18): desktop `npm run typecheck` sạch, `npm run test:products` 9/9. `p022-set-ni.json` qua `product_facts` (dev) + `validate_qa`
+  (20 câu, không freeship, không trường nào bị bỏ; không có size_by/waist/bust, mặc định theo cân nặng). Đã `git add` 6 file sửa; KHÔNG còn file xung đột;
+  merge đang ở trạng thái staged, CHƯA commit (điều phối commit). File này (phase2-keywords-ai.md) chưa `git add`.
+- CẦN USER QUYẾT (1): `qa_hits` khớp cụm trọn không dấu (nhánh này) hay dùng `keyword_span` của dev cho từng từ khóa (có dấu thì phân biệt
+  "phai"/"phải", cho phép đảo thứ tự/cách ≤2 từ). Hiện giữ cụm trọn.
+- CẦN USER QUYẾT (2): thứ tự ưu tiên. Dev: Q&A shop/sản phẩm trả ngay TRƯỚC câu nhanh (`_quick`: còn hàng/giá biến thể, áo quần khác size,
+  nhờ người trong video). Nay Q&A chỉ đi qua AI, nên câu nhanh của dev trả lời trước (vd Q&A "còn hàng" của shop không còn được dùng cho
+  "còn hàng không shop" — câu nhanh còn hàng trả lời). Lựa chọn: giữ như hiện tại / bỏ qua câu nhanh khi bình luận khớp một Q&A (để AI quyết).

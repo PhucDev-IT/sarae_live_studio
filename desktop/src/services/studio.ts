@@ -26,8 +26,8 @@ export interface Product {
   updated_at: string
 }
 
-export interface SizeRow { size: string; weight_min: number | null; weight_max: number | null; height_min: number | null; height_max: number | null; note: string }
-export interface ProductFacts { sizes: SizeRow[]; colors: string[]; material: string; shipping: string; notes: string; extras: Record<string, string>; pre_order?: boolean }
+export interface SizeRow { size: string; weight_min: number | null; weight_max: number | null; height_min: number | null; height_max: number | null; waist_min?: number | null; waist_max?: number | null; bust_min?: number | null; bust_max?: number | null; note: string }
+export interface ProductFacts { sizes: SizeRow[]; colors: string[]; material: string; shipping: string; notes: string; extras: Record<string, string>; pre_order?: boolean; size_by?: 'weight' | 'waist' }
 export interface ProductDetail {
   product_id: string; title: string | null; description: string | null; images: string[]
   colors: string[]; sizes: string[]; attributes: { name: string; value: string }[]
@@ -248,8 +248,11 @@ export interface AccountStatus {
   activated_at: string | null
   checked_at: string | null
   last_attempt_at: string | null
-  /** While offline: the app stays open until this time (72 h after the last good check). */
+  /** While offline: the app stays open until this time (the customer's offline limit after the last good check,
+   * never past the license expiry date). */
   grace_until: string | null
+  /** The customer's offline limit in hours, set on the admin page (87600 = until the license expiry date). Older Cores omit it. */
+  grace_hours?: number | null
   last_error: { code: string; message: string } | null
   checking: boolean
   /** A LIVE session is playing: it is never cut, even with an invalid license. */

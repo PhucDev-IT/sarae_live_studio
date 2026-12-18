@@ -319,7 +319,7 @@ class EngineTimelineTests(EngineTestBase):
             self.engine.video_play(7, media_ids=[self.main, "f" * 32])
 
     def playing(self):
-        return next(mid for mid, path in self.paths.items() if str(path) == self.obs.settings["Sarae Video"]["local_file"])
+        return next(mid for mid, path in self.paths.items() if str(path.resolve()) == self.obs.settings["Sarae Video"]["local_file"])
 
     def end_video(self):
         self.obs.media_state["Sarae Video"] = ENDED

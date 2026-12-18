@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from sarae_agent.studio.account import StudioAccount, validate_server_url
+from sarae_agent.studio.account import OFFLINE_RETRY_SECONDS, StudioAccount, validate_server_url
 from sarae_agent.studio.service import StudioError, StudioService
 from sarae_agent.studio.transport import StudioTransport
 
@@ -141,7 +141,66 @@ def test_server_error_uses_grace_like_network_error(make_account, gateway):
 def test_clock_moved_far_back_needs_a_fresh_check(make_account, gateway):
     account = activated(make_account)
     make_account.clock.now -= 2 * HOUR
+    status = account.status()
+    assert status["reason"] == "OFFLINE_GRACE_EXPIRED" and not status["licensed"]
+    assert "Đồng hồ" in status["message"] and "mã kích hoạt mới" in status["message"]
+    assert account.check()["state"] == "active"  # a good check with the clock as it is now unlocks
+
+
+def test_tick_checks_at_once_after_the_clock_moved_back(make_account, gateway):
+    account = activated(make_account)
+    calls = len(gateway.requests)
+    make_account.clock.now -= 48 * HOUR  # next check was due 6 h after the old clock
     assert account.status()["reason"] == "OFFLINE_GRACE_EXPIRED"
+    account.tick()
+    assert len(gateway.requests) == calls + 1
+    assert account.status()["state"] == "active"
+
+
+def test_offline_lock_message_names_the_limit_and_says_reconnect(make_account, gateway):
+    account = activated(make_account)
+    assert account.status()["grace_hours"] == 72
+    gateway.offline = True
+    make_account.clock.now += 73 * HOUR
+    status = account.check()
+    assert status["reason"] == "OFFLINE_GRACE_EXPIRED" and status["activated"]  # the credential is kept
+    assert "3 ngày" in status["message"] and "72 giờ" not in status["message"]
+    assert "tự mở" in status["message"] and "không cần mã kích hoạt mới" in status["message"]
+
+
+def test_offline_limit_set_per_customer(make_account, gateway):
+    gateway.license = {**gateway.license, "grace_hours": 30 * 24}
+    account = activated(make_account)
+    gateway.offline = True
+    make_account.clock.now += 29 * 24 * HOUR  # far past the old 72 h and 168 h limits
+    status = account.check()
+    assert status["state"] == "offline" and status["licensed"] and status["grace_hours"] == 720
+    make_account.clock.now += 2 * 24 * HOUR
+    status = account.status()
+    assert status["reason"] == "OFFLINE_GRACE_EXPIRED" and "30 ngày" in status["message"]
+    gateway.offline = False
+    make_account.clock.now += OFFLINE_RETRY_SECONDS
+    account.tick()  # the background retry unlocks by itself once the server answers
+    assert account.status()["state"] == "active"
+
+
+def test_offline_until_expiry_stops_at_the_license_date(make_account, gateway):
+    gateway.license = {**gateway.license, "grace_hours": 87600, "expires_at": "2027-02-14T08:00:00+00:00"}  # +30 days
+    account = activated(make_account)
+    gateway.offline = True
+    make_account.clock.now += 20 * 24 * HOUR
+    status = account.check()
+    assert status["state"] == "offline" and status["grace_until"].startswith("2027-02-14T08:00")
+    make_account.clock.now += 11 * 24 * HOUR
+    assert account.status()["reason"] == "LICENSE_EXPIRED"  # the date, not the offline limit
+
+
+def test_offline_limit_is_clamped(make_account, gateway):
+    gateway.license = {**gateway.license, "grace_hours": 10 ** 9, "expires_at": None}
+    account = activated(make_account)
+    assert account.status()["grace_hours"] == 87600
+    gateway.license = {**gateway.license, "grace_hours": "72"}
+    assert account.check()["grace_hours"] == 72
 
 
 def test_expired_license_locks_and_stays_locked_offline(make_account, gateway):
