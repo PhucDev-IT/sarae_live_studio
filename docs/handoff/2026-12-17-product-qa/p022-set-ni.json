@@ -1,0 +1,250 @@
+{
+  "product": "[ Deal mở bán ] Set Bộ Nỉ Chân Váy Ngắn Chữ A Thêu Chữ Dài Tay Top Nữ Women Thời Trang Nữ Thu Đông",
+  "tiktok_product_id": "1739014225139172754",
+  "source": "sarae-ai-live-studio phase1/data/shop/products.yaml + config.yaml (P022, qa-092..qa-113), 2026-12-17",
+  "description": "Set bộ nỉ gồm áo nỉ dài tay và chân váy ngắn chữ A, áo và chân váy cùng màu, cùng chất nỉ hai da. Không kèm phụ kiện khác.\nÁo: cổ tròn, dài tay, chữ thêu trước ngực, form rộng, dáng hơi ngắn (không phải áo dài), không có lót.\nChân váy: ngắn chữ A, hai lớp, có sẵn quần bảo hộ bên trong, cạp chun có dây rút, mặt sau trơn. Đi lại, ngồi xuống thoải mái, không lo hở.\nChất nỉ hai da dày dặn, cầm đầm tay, mặc ấm mà vẫn thoáng: không dày bông như nỉ bông nên Bắc, Trung hay Nam đều mặc được.\nCách mặc: sơ vin áo vào cạp váy cho gọn eo, nhìn rõ dáng chân váy (đa số khách mặc kiểu này), hoặc thả áo cho thoải mái; mặc thả thì áo phủ xuống phần cạp váy. Gập cạp thì váy ngắn hơn, để nguyên cạp thì dài hơn; cao tới khoảng 1m70 vẫn mặc thoải mái.\nMàu: nâu và đỏ đô. Đỏ đô là tông đỏ trầm kiểu đỏ mận, đỏ cherry, không phải đỏ tươi; mặc lên sáng da và sang, da ngăm hay da sáng đều hợp.\nSize: chọn theo cân nặng là chính (S 40–48kg, M 49–56kg, L 57–65kg). Áo form rộng nên vòng một không ảnh hưởng nhiều; chân váy cạp chun nên bụng to hay nhỏ đều mặc được, eo từ khoảng 83cm trở lên thì lên một size. Nằm giữa hai size: thích gọn lấy size nhỏ, thích rộng lấy size lớn. Trên 65kg thì chưa khuyên lấy vì mặc không vừa đẹp.\nHợp đi chơi Noel, đi chơi Tết, đi chúc Tết, đi chụp ảnh, đi chơi hoặc mặc đôi với bạn thân. Phong cách trẻ trung, năng động, nữ tính, sang.\nGiặt tay hoặc giặt máy đều được.",
+  "facts": {
+    "sizes": [
+      {
+        "size": "S",
+        "weight_min": 40,
+        "weight_max": 48,
+        "height_min": 150,
+        "height_max": 159,
+        "note": ""
+      },
+      {
+        "size": "M",
+        "weight_min": 49,
+        "weight_max": 56,
+        "height_min": 160,
+        "height_max": 165,
+        "note": ""
+      },
+      {
+        "size": "L",
+        "weight_min": 57,
+        "weight_max": 65,
+        "height_min": 166,
+        "height_max": 170,
+        "note": ""
+      }
+    ],
+    "colors": [
+      "nâu",
+      "đỏ đô"
+    ],
+    "material": "Nỉ hai da, dày dặn, đầm tay, mặc ấm mà vẫn thoáng. Áo và chân váy cùng một chất.",
+    "shipping": "",
+    "notes": "Set gồm áo nỉ dài tay và chân váy ngắn chữ A, không kèm phụ kiện. Chọn size theo cân nặng là chính; trên 65kg chưa khuyên lấy.",
+    "extras": {
+      "form": "Áo form rộng, dáng hơi ngắn; chân váy cạp chun có dây rút, co giãn.",
+      "kieu_dang": "Áo cổ tròn, dài tay, chữ thêu trước ngực. Chân váy ngắn chữ A hai lớp, có quần bảo hộ bên trong, mặt sau trơn. Áo và chân váy cùng màu.",
+      "lot": "Chân váy hai lớp có quần bảo hộ; áo không có lót.",
+      "bao_quan": "Giặt tay hoặc giặt máy đều được.",
+      "dip_mac": "Đi chơi Noel, đi chơi Tết, đi chúc Tết, đi chụp ảnh, đi chơi với bạn thân.",
+      "phong_cach": "Trẻ trung, năng động, nữ tính, sang.",
+      "ten_goi_khac": "set nỉ chân váy, set váy nỉ, bộ nỉ chân váy, set chân váy chữ A, set áo nỉ chân váy"
+    }
+  },
+  "qa": [
+    {
+      "keywords": [
+        "gồm gì",
+        "mấy món",
+        "set gồm",
+        "bộ gồm",
+        "có những gì"
+      ],
+      "answer": "Set gồm một áo nỉ dài tay và một chân váy ngắn chữ A hai lớp, bên trong có sẵn quần bảo hộ. Áo và váy cùng màu, cùng chất nỉ hai da."
+    },
+    {
+      "keywords": [
+        "chất gì",
+        "vải gì",
+        "chất liệu",
+        "nỉ gì",
+        "nỉ hai da",
+        "có dày không"
+      ],
+      "answer": "Chất nỉ hai da, dày dặn, cầm đầm tay, mặc lên ấm. Áo và chân váy cùng một chất."
+    },
+    {
+      "keywords": [
+        "có nóng không",
+        "miền nam",
+        "miền trung",
+        "có bí không",
+        "mặc mùa nào"
+      ],
+      "answer": "Nỉ hai da không dày bông như nỉ bông, mặc ấm mà vẫn thoáng, nên Bắc, Trung hay Nam đều mặc được nha."
+    },
+    {
+      "keywords": [
+        "quần bảo hộ",
+        "váy có quần không",
+        "mấy lớp",
+        "váy hai lớp",
+        "có hở không",
+        "mặt sau"
+      ],
+      "answer": "Chân váy hai lớp, có sẵn quần bảo hộ bên trong, mặt sau trơn, nên đi lại, ngồi xuống thoải mái không lo hở nha."
+    },
+    {
+      "keywords": [
+        "quần váy",
+        "váy hay quần",
+        "chân váy thật",
+        "dáng váy"
+      ],
+      "answer": "Bên ngoài là chân váy chữ A, hai lớp, bên trong có quần bảo hộ. Cạp chun có dây rút ở eo, mặt sau trơn."
+    },
+    {
+      "keywords": [
+        "áo dài không",
+        "áo ngắn không",
+        "croptop",
+        "áo dài tới đâu",
+        "áo có ngắn không",
+        "áo rộng không"
+      ],
+      "answer": "Áo form rộng, dáng hơi ngắn, không phải áo dài. Mặc thả thì áo phủ xuống phần cạp váy, sơ vin vào thì thấy rõ dáng chân váy."
+    },
+    {
+      "keywords": [
+        "sơ vin",
+        "thả áo",
+        "mặc thả",
+        "cách mặc",
+        "mặc kiểu gì"
+      ],
+      "answer": "Mặc được hai kiểu: sơ vin áo vào cạp váy cho gọn eo, nhìn rõ chân váy, đa số khách mặc kiểu này; hoặc thả áo ra cho thoải mái."
+    },
+    {
+      "keywords": [
+        "váy ngắn không",
+        "váy có ngắn quá không",
+        "người cao",
+        "cao mặc được không",
+        "1m70"
+      ],
+      "answer": "Chân váy dáng ngắn nhưng có quần bảo hộ bên trong, nên cao tới khoảng 1m70 vẫn mặc thoải mái. Gập cạp thì ngắn hơn, để nguyên cạp thì dài hơn."
+    },
+    {
+      "keywords": [
+        "màu gì",
+        "có mấy màu",
+        "màu khác",
+        "đỏ đô",
+        "màu nâu",
+        "đỏ tươi"
+      ],
+      "answer": "Set có hai màu nâu và đỏ đô. Đỏ đô là tông đỏ trầm kiểu đỏ mận, đỏ cherry, không phải đỏ tươi, mặc lên nhìn sang và sáng da."
+    },
+    {
+      "keywords": [
+        "da ngăm",
+        "da đen",
+        "da tối",
+        "ngăm mặc được không",
+        "da ô liu"
+      ],
+      "answer": "Tông màu trầm nên da ngăm hay da sáng đều mặc được, lên người nhìn sáng da hơn nha."
+    },
+    {
+      "keywords": [
+        "size nào",
+        "bao nhiêu cân",
+        "mấy size",
+        "có size không",
+        "bảng size"
+      ],
+      "answer": "Có ba size S, M, L, nhận khoảng 40 đến 65 cân, cao khoảng 1m50 đến 1m70. Mình để lại chiều cao, cân nặng, em tư vấn size cho."
+    },
+    {
+      "keywords": [
+        "eo to",
+        "vòng eo",
+        "bụng to",
+        "số đo eo",
+        "cạp chun"
+      ],
+      "answer": "Chân váy cạp chun nên bụng to hay nhỏ đều mặc thoải mái. Eo từ khoảng 83 cm trở lên thì mình lên một size cho dễ chịu nha."
+    },
+    {
+      "keywords": [
+        "trên 65 cân",
+        "66 cân",
+        "68 cân",
+        "70 cân",
+        "người to"
+      ],
+      "answer": "Mẫu này nhận tới 65 cân thôi. Nặng hơn thì em chưa khuyên lấy vì mặc sẽ không vừa đẹp, em nói thật nha."
+    },
+    {
+      "keywords": [
+        "vòng một",
+        "vòng 1",
+        "ngực to",
+        "vòng ngực"
+      ],
+      "answer": "Áo form rộng nên vòng một không ảnh hưởng nhiều, mình chọn size theo cân nặng là chính nha."
+    },
+    {
+      "keywords": [
+        "mặc rộng",
+        "lên size",
+        "giữa hai size",
+        "thích rộng",
+        "mặc ôm"
+      ],
+      "answer": "Nằm giữa hai size thì thích gọn lấy size nhỏ, thích rộng lấy size lớn. Ví dụ 54 cân mặc M vừa đẹp, thích rộng hơn thì lấy L."
+    },
+    {
+      "keywords": [
+        "giặt máy",
+        "giặt thế nào",
+        "giặt được không",
+        "cách giặt"
+      ],
+      "answer": "Set này giặt tay hay giặt máy đều được nha."
+    },
+    {
+      "keywords": [
+        "mặc dịp gì",
+        "đi chơi noel",
+        "mặc tết",
+        "chụp ảnh",
+        "đi chúc tết"
+      ],
+      "answer": "Hợp đi chơi Noel, đi chơi Tết, đi chúc Tết hay đi chụp ảnh. Lên ảnh nổi mà vẫn lịch sự."
+    },
+    {
+      "keywords": [
+        "mặc đôi",
+        "mặc cùng bạn",
+        "đồ đôi",
+        "bạn thân"
+      ],
+      "answer": "Mặc đôi với bạn thân cũng xinh lắm, mỗi người chọn size theo cân nặng của mình nha."
+    },
+    {
+      "keywords": [
+        "áo có lót không",
+        "áo mỏng không",
+        "áo có xuyên không"
+      ],
+      "answer": "Áo không có lót, nhưng chất nỉ hai da dày dặn nên mặc riêng áo vẫn ổn nha."
+    },
+    {
+      "keywords": [
+        "thêu chữ",
+        "in chữ",
+        "chữ trên áo",
+        "cổ áo",
+        "tay áo"
+      ],
+      "answer": "Áo cổ tròn, dài tay, có chữ thêu ở trước ngực."
+    }
+  ]
+}

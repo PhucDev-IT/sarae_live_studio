@@ -50,3 +50,20 @@ test('export keeps per-product Q&A and merging AI facts leaves it to the caller'
   const merged = mergeProductInformation('', empty(), 'Mới', { ...empty(), material: 'Cotton' }, false)
   assert.deepEqual(Object.keys(merged).sort(), ['description', 'facts', 'warnings'])
 })
+
+test('import reads this product from an export file or a plain file, and refuses another TikTok product', async () => {
+  const { productImportData } = await import('../src/features/studio/productInformation.ts')
+  const target = { id: 'p1', tiktok_product_id: '173' }
+  const qa = [{ keywords: ['chất gì', 'vải gì'], answer: 'Nỉ hai da.' }]
+  const exported = { schema: 'sarae.product-information', products: [{ id: 'p0', tiktok_product_id: '9', description: 'khác' }, { id: 'p1', tiktok_product_id: '173', description: 'Set nỉ', facts: { ...empty(), sizes: [size(49, 56)], extras: { form: 'rộng', bad: 3 } }, qa }] }
+  const fromExport = productImportData(exported, target)
+  assert.equal(fromExport.description, 'Set nỉ')
+  assert.deepEqual(fromExport.facts.sizes, [size(49, 56)])
+  assert.deepEqual(fromExport.facts.extras, { form: 'rộng' })
+  assert.deepEqual(fromExport.qa, qa)
+  const plain = productImportData({ tiktok_product_id: '173', description: 'Mô tả', facts: { colors: ['nâu', 2] }, qa }, target)
+  assert.deepEqual(plain.facts, { ...empty(), colors: ['nâu'] })
+  assert.throws(() => productImportData({ tiktok_product_id: '999', description: 'x' }, target), /TikTok khác/)
+  assert.throws(() => productImportData({ products: [{ id: 'a' }, { id: 'b' }] }, target), /không có sản phẩm này/)
+  assert.throws(() => productImportData([], target), /không phải thông tin sản phẩm/)
+})

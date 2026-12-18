@@ -458,19 +458,20 @@ def save_qa(studio, *entries):
     studio.set_setting(SETTING_KEY, validate_shop({"qa": [{"keywords": k, "answer": a} for k, a in entries]}))
 
 
-def test_shop_qa_answers_at_once_without_the_ai(studio):
+def test_shop_qa_is_never_sent_without_the_ai(studio):
+    """Phase 2 (17 Dec 2026): a keyword hit only marks the entry for the AI ("đỏ đô còn size M không" hits a colour
+    entry yet asks about stock), so even one clear hit goes to the AI."""
     save_qa(studio, (["kiểm hàng"], "Dạ bạn được kiểm hàng trước khi nhận ạ."), (["ship"], "Giao 2-4 ngày ạ."))
     ai = FakeAI()
     desk = desk_for(studio, ai=ai, auto_voice=True)
     desk.ingest(comment("kiem hang duoc ko shop"), simulated=False)
     desk.answer(desk._entry(desk._queue.popleft()))
     entry = desk.status()["entries"][0]
-    assert entry["stage"] == "ready" and entry["reply"] == "Dạ bạn được kiểm hàng trước khi nhận ạ."
-    assert entry["reason"] == "Q&A của shop: kiểm hàng" and entry["auto"] == ["voice"] and ai.calls == []
-    # Two entries match: the AI answers, with both as knowledge.
+    assert entry["stage"] == "ready" and entry["reply"] == "Dạ áo giá 389.000đ ạ"
+    assert "Q&A" not in entry["reason"] and len(ai.calls) == 1
     desk.ingest(comment("ship có kiểm hàng không", msg_id="m2", username="b"), simulated=False)
     desk.answer(desk._entry(desk._queue.popleft()))
-    assert len(ai.calls) == 1
+    assert len(ai.calls) == 2
 
 
 @pytest.mark.parametrize("text", ["có freeship không shop", "fs k shop", "phí ship bao nhiêu", "mã freeship đâu",
@@ -496,13 +497,22 @@ def test_a_delivery_time_question_is_not_the_fee_line(studio):
     assert len(ai.calls) == 1
 
 
-def test_shop_qa_still_answers_while_the_ai_is_off(studio):
+def test_with_the_ai_off_only_the_shipping_fee_question_is_taken(studio):
+    """Q&A needs the AI now (the user accepted it, 17 Dec 2026); the fixed shipping-fee line does not."""
+    from sarae_agent.studio.knowledge import SHIP_FEE_REPLY
     save_qa(studio, (["kiểm hàng"], "Dạ được kiểm hàng ạ."))
-    desk = desk_for(studio, ai=FakeAI(enabled=False))
+    ai = FakeAI(enabled=False)
+    desk = desk_for(studio, ai=ai)
     desk.ingest(comment("kiểm hàng được không"), simulated=False)
     desk.ingest(comment("áo có túi không", msg_id="m2", username="b"), simulated=False)
-    stages = {e["comment"]: e["stage"] for e in desk.status()["entries"]}
-    assert stages == {"kiểm hàng được không": "queued", "áo có túi không": "skipped"}
+    desk.ingest(comment("có freeship không shop", msg_id="m3", username="c"), simulated=False)
+    entries = {e["comment"]: e for e in desk.status()["entries"]}
+    assert {text: (e["stage"], e["reason"]) for text, e in entries.items()} == {
+        "kiểm hàng được không": ("skipped", "AI đang tắt."), "áo có túi không": ("skipped", "AI đang tắt."),
+        "có freeship không shop": ("queued", "")}
+    desk.answer(desk._entry(desk._queue.popleft()))
+    entry = desk.status()["entries"][0]
+    assert entry["stage"] == "ready" and entry["reply"] == SHIP_FEE_REPLY and ai.calls == []
 
 
 def test_the_ai_remembers_what_this_viewer_said(studio):

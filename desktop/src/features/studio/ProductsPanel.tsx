@@ -130,7 +130,7 @@ export function ProductsPanel({ products, media, tiktok, loading, disabled, onRe
     </section>
     {editing && <Modal title="Thông tin sản phẩm cho AI" onClose={() => { if (!busy) setEditing(null) }} wide><form className="studio-form" onSubmit={event => void save(event)}>
       <div className="studio-product-summary"><ProductThumb product={editing} large /><div><strong>{editing.name}</strong><span><PriceCell product={editing} /> · <StockTag stock={editing.stock_num} plain /></span><small>{editing.source === 'tiktok' ? 'Tên, giá, tồn kho và ảnh được cập nhật mỗi lần đồng bộ TikTok.' : 'Sản phẩm tạo tay trước đây, không được đồng bộ.'}</small></div></div>
-      <ProductEnrichment key={editing.id} product={editing} description={description} facts={facts} qa={qaFromDrafts(qa)} busy={busy} disabled={disabled} onBusy={setBusy} onApply={(nextDescription, nextFacts) => { setDescription(nextDescription); setFacts(nextFacts) }} />
+      <ProductEnrichment key={editing.id} product={editing} description={description} facts={facts} qa={qaFromDrafts(qa)} busy={busy} disabled={disabled} onBusy={setBusy} onApply={(nextDescription, nextFacts) => { setDescription(nextDescription); setFacts(nextFacts) }} onImport={information => { setDescription(information.description); setFacts(information.facts); setQA(information.qa.map(item => qaDraft(item))); setError('') }} />
       <div className="studio-tabs" role="tablist" aria-label="Thông tin sản phẩm">
         <button type="button" role="tab" aria-selected={tab === 'description'} className={tab === 'description' ? 'active' : ''} onClick={() => setTab('description')}>Mô tả tư vấn</button>
         <button type="button" role="tab" aria-selected={tab === 'facts'} className={tab === 'facts' ? 'active' : ''} onClick={() => setTab('facts')}>Thông tin chi tiết{factsCount(facts) ? <small>{factsCount(facts)}</small> : null}</button>
@@ -143,7 +143,7 @@ export function ProductsPanel({ products, media, tiktok, loading, disabled, onRe
       <div role="tabpanel" hidden={tab !== 'facts'}><FactsEditor value={facts} onChange={setFacts} disabled={busy} /></div>
       <div role="tabpanel" className="studio-qa-panel" hidden={tab !== 'qa'}>
         <div className="studio-facts-heading"><strong>Hỏi đáp riêng của sản phẩm</strong><span>{qa.length}/{MAX_PRODUCT_QA} câu · tối đa {MAX_KEYWORDS} từ khóa mỗi câu, cách nhau bằng dấu phẩy.</span></div>
-        <div className="studio-callout"><Zap size={16} /><span>Dùng khi bình luận hỏi đúng ý này lúc sản phẩm đang được ghim trên LIVE: trả lời ngay bằng câu ở đây, không chờ AI. Câu đúng cho mọi sản phẩm thì để ở trang Kiến thức shop.</span></div>
+        <div className="studio-callout"><Zap size={16} /><span>Dùng lúc sản phẩm đang được ghim trên LIVE. Mỗi từ khóa là một cách khách hay hỏi, khớp một là đủ; AI đọc câu mẫu khớp và trả lời theo đó khi đúng ý, ưu tiên hơn câu của shop. Câu đúng cho mọi sản phẩm thì để ở trang Kiến thức shop.</span></div>
         <QAEditor items={qa} onChange={setQA} max={MAX_PRODUCT_QA} disabled={busy} keywordPlaceholder="chất vải, nóng không" answerPlaceholder="Dạ vải cotton thoáng mát, mặc mùa hè không bị nóng nha." />
       </div>
       {error && <ErrorNotice message={error} />}

@@ -1,4 +1,5 @@
-"""Per-product Q&A: validation and storage, the pinned product's ready answers on the reply desk, the AI context."""
+"""Per-product Q&A: validation and storage, the reply desk (Q&A never answers without the AI), the AI context with
+the entries a comment hits marked "khop"."""
 from __future__ import annotations
 
 import json
@@ -183,67 +184,40 @@ def two_products(studio):
     return linen, thun
 
 
-def test_the_pinned_products_qa_answers_first(studio, two_products):
+def test_a_comment_hitting_a_qa_goes_to_the_ai(studio, two_products):
+    # Phase 2 (17 Dec 2026): a keyword only points the AI at a ready answer; nothing is sent without the AI.
     linen, _ = two_products
     ai = FakeAI()
     desk = desk_for(studio, ai=ai, pinned=linen["id"])
-    entry = ask(desk, "chất gì vậy shop")
-    assert entry["reply"] == "Dạ set linen chất linen tưng ạ." and entry["reason"] == "Q&A sản phẩm: chất"
-    assert entry["stage"] == "ready" and entry["product_id"] == linen["id"] and ai.calls == []
-    # Not on the product: the shop's Q&A as before.
-    entry = ask(desk, "kiểm hàng được ko", msg_id="m2")
-    assert entry["reply"] == "Dạ được kiểm hàng ạ." and entry["reason"] == "Q&A của shop: kiểm hàng"
-    # Neither: the AI, with the product on air.
-    entry = ask(desk, "áo có túi không", msg_id="m3")
-    assert entry["reply"] == "Dạ AI trả lời ạ" and ai.calls[-1]["product_id"] == linen["id"]
-
-
-def test_another_products_qa_never_answers(studio, two_products):
-    linen, thun = two_products
-    ai = FakeAI()
-    desk = desk_for(studio, ai=ai, pinned=thun["id"])
-    assert ask(desk, "giặt máy được ko")["reply"] == "Dạ AI trả lời ạ"  # only the linen set has this answer
-    assert ask(desk, "chất gì", msg_id="m2")["reply"] == "Dạ áo cotton 100% ạ."
-    # Nothing pinned: the shop's Q&A.
+    entry = ask(desk, "chất gì vậy shop")                       # the pinned product's Q&A
+    assert entry["reply"] == "Dạ AI trả lời ạ" and entry["reason"] == "ai" and ai.calls[-1]["product_id"] == linen["id"]
+    assert ask(desk, "kiểm hàng được ko", msg_id="m2")["reply"] == "Dạ AI trả lời ạ"   # the shop's Q&A
+    assert ask(desk, "áo có túi không", msg_id="m3")["reply"] == "Dạ AI trả lời ạ"     # neither
+    assert len(ai.calls) == 3
     desk = desk_for(studio, ai=ai, pinned=None)
-    entry = ask(desk, "chất gì", msg_id="m3")
-    assert entry["reply"] == "Dạ chất vải ghi ở mô tả ạ." and entry["reason"] == "Q&A của shop: chất"
+    assert ask(desk, "chất gì", msg_id="m4")["reason"] == "ai" and len(ai.calls) == 4
 
 
 def test_the_shipping_fee_line_keeps_its_precedence(studio, two_products):
     from sarae_agent.studio.knowledge import SHIP_FEE_REPLY
     linen, _ = two_products
     update(studio, linen, qa=qa((["phí ship"], "Dạ phí ship tùy tài khoản TikTok ạ, mẫu này nhẹ nha.")))
-    desk = desk_for(studio, ai=FakeAI(), pinned=linen["id"])
-    assert ask(desk, "phí ship bao nhiêu")["reply"] == SHIP_FEE_REPLY
+    ai = FakeAI()
+    desk = desk_for(studio, ai=ai, pinned=linen["id"])
+    entry = ask(desk, "phí ship bao nhiêu")
+    assert entry["reply"] == SHIP_FEE_REPLY and entry["reason"] == "Phí ship: tùy tài khoản TikTok" and ai.calls == []
 
 
-def test_a_free_shipping_product_answer_is_never_said(studio, two_products):
-    linen, _ = two_products  # written around validation (an older build, a hand-edited database)
-    studio._storage.connection.execute("UPDATE products SET qa = ? WHERE id = ?", (json.dumps(
-        qa((["chất"], "Dạ linen, freeship luôn ạ."))), linen["id"]))
-    desk = desk_for(studio, ai=FakeAI(), pinned=linen["id"])
-    assert ask(desk, "chất gì")["reason"] == "Q&A của shop: chất"
-
-
-def test_a_product_qa_error_falls_back_to_the_shop(studio, two_products, monkeypatch):
+def test_with_the_ai_off_only_the_shipping_fee_question_is_answered(studio, two_products):
+    from sarae_agent.studio.knowledge import SHIP_FEE_REPLY
     linen, _ = two_products
-    monkeypatch.setattr(studio, "product_qa", lambda product_id: (_ for _ in ()).throw(RuntimeError("db")))
-    desk = desk_for(studio, ai=FakeAI(), pinned=linen["id"])
-    assert ask(desk, "chất gì")["reason"] == "Q&A của shop: chất"
-
-
-def test_with_the_ai_off_a_pinned_product_qa_match_is_still_taken(studio, two_products):
-    linen, thun = two_products
     ai = FakeAI(enabled=False)
     desk = desk_for(studio, ai=ai, pinned=linen["id"])
-    entry = ask(desk, "giặt máy được ko")
-    assert entry["stage"] == "ready" and entry["reason"] == "Q&A sản phẩm: giặt máy" and ai.calls == []
-    assert ask(desk, "kiểm hàng được không", msg_id="m2")["stage"] == "ready"
-    assert ask(desk, "áo có túi không", msg_id="m3")["stage"] == "skipped"
-    # The same comment while another product is pinned: no ready answer, the AI is off.
-    desk = desk_for(studio, ai=ai, pinned=thun["id"])
-    assert ask(desk, "giặt máy được ko", msg_id="m4")["stage"] == "skipped"
+    for msg_id, text in (("m1", "giặt máy được ko"), ("m2", "kiểm hàng được không"), ("m3", "áo có túi không")):
+        entry = ask(desk, text, msg_id=msg_id)                  # product Q&A, shop Q&A, nothing: all wait for the AI
+        assert entry["stage"] == "skipped" and entry["reason"] == "AI đang tắt."
+    entry = ask(desk, "phí ship bao nhiêu", msg_id="m4")
+    assert entry["stage"] == "ready" and entry["reply"] == SHIP_FEE_REPLY and ai.calls == []
 
 
 # --- AI context ----------------------------------------------------------------------------------
@@ -258,7 +232,47 @@ def test_product_qa_reaches_the_ai_without_free_shipping(studio):
     assert "hoi_dap" not in product_brief(context, on_air_today=True)  # another product's answers stay out
     assert "hoi_dap" not in product_prompt_context(create_product(studio, "Áo trơn"))
     system, user = reply_prompt("chất gì", "", context)
-    assert "PRODUCT.hoi_dap" in system and json.loads(user.removeprefix("DATA:\n"))["PRODUCT"]["hoi_dap"]
+    assert "PRODUCT.hoi_dap" in system and "khop = true" in system
+    assert json.loads(user.removeprefix("DATA:\n"))["PRODUCT"]["hoi_dap"] == [
+        {"tu_khoa": ["chất"], "tra_loi": "Dạ linen ạ.", "khop": True}, {"tu_khoa": ["combo"], "tra_loi": "Combo 2 set 199k ạ."}]
+
+
+def gemini_ai(studio, answer, sent):
+    """A StudioAI on Gemini whose requests are kept in ``sent`` (the DATA the AI read, parsed)."""
+    def post(url, *, headers, body, timeout):
+        sent.append(json.loads(body["contents"][0]["parts"][0]["text"].removeprefix("DATA:\n")))
+        return {"candidates": [{"content": {"parts": [{"text": json.dumps(answer, ensure_ascii=False)}]}}],
+                "usageMetadata": {"promptTokenCount": 1, "candidatesTokenCount": 1}}
+
+    ai = StudioAI(studio, post=post, protect=lambda data: data[::-1], unprotect=lambda data: data[::-1])
+    ai.configure({"provider": "gemini", "enabled": True})
+    ai.set_key({"provider": "gemini", "api_key": "AIzaSyTESTKEY1234567890abcd"})
+    return ai
+
+
+def test_the_ai_sees_which_qa_the_comment_hits(studio, two_products):
+    linen, thun = two_products
+    save_shop_qa(studio, (["chất", "vải gì"], "Dạ chất vải ghi ở mô tả ạ."), (["kiểm hàng"], "Dạ được kiểm hàng ạ."),
+                 (["phí ship"], "Dạ phí ship tùy tài khoản TikTok ạ."))
+    sent = []
+    ai = gemini_ai(studio, {"intent": "ASK_MATERIAL", "reply": "Dạ linen tưng ạ.", "needs_review": False, "reason": "qa"},
+                   sent)
+    others = [product_brief(studio.product_context(thun["id"]), on_air_today=True)]
+    result = ai.reply({"comment": "Vải gì vậy shop, chất có nóng ko", "product_id": linen["id"]}, others=others)
+    assert result["reply"] == "Dạ linen tưng ạ."
+    data = sent[-1]
+    # One keyword is enough ("chất" for the product; "vải gì" or "chất" for the shop); the rest stay unmarked.
+    assert data["PRODUCT"]["hoi_dap"] == [{"tu_khoa": ["chất"], "tra_loi": "Dạ set linen chất linen tưng ạ.", "khop": True},
+                                          {"tu_khoa": ["giặt máy"], "tra_loi": "Dạ giặt máy nhẹ ạ."}]
+    assert [item.get("khop") for item in data["SHOP"]["hoi_dap"]] == [True, None, None]
+    # The product not pinned: its Q&A never reaches the AI, even though "chất" is one of its keywords.
+    assert "Dạ áo cotton 100% ạ." not in json.dumps(data, ensure_ascii=False) and data["MAU_KHAC"][0]["ten"] == "Áo thun"
+    # A comment hitting nothing: no khop anywhere, the prompt reads as before.
+    ai.reply({"comment": "áo có túi không", "product_id": linen["id"]})
+    assert "khop" not in json.dumps(sent[-1]) and sent[-1]["PRODUCT"]["hoi_dap"] and sent[-1]["SHOP"]["hoi_dap"]
+    # Nothing pinned: only the shop's Q&A, marked.
+    ai.reply({"comment": "kiem hang dc ko"})
+    assert sent[-1]["PRODUCT"] is None and [item.get("khop") for item in sent[-1]["SHOP"]["hoi_dap"]] == [None, True, None]
 
 
 def test_a_price_written_in_the_product_qa_is_a_known_price(studio):
