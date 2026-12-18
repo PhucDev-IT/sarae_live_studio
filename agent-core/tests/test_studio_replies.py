@@ -784,18 +784,30 @@ def test_the_desk_leaves_a_comment_about_another_product_to_the_ai(studio, text)
     assert len(ai.calls) == 1 and ai.calls[0]["comment"] == text
 
 
-def test_the_shipping_line_comes_before_the_instant_lines_and_the_shops_qa_is_never_sent_at_once(studio):
-    # dev 0.4.4 sent a shop Q&A hit at once, before the instant lines; since 17 Dec 2026 (owner) Q&A keywords only mark
-    # the entry for the AI, so the instant stock line answers first (merge of 18 Dec 2026, owner to confirm the order)
+def test_the_shipping_line_comes_first_and_a_qa_hit_goes_to_the_ai_before_the_instant_lines(studio):
+    # 18 Dec 2026 (owner): a comment that hits a Q&A entry is left to the AI (which sees the hit marked), never to a
+    # fixed quick line. Q&A is never sent from keywords alone.
     from sarae_agent.studio.knowledge import SHIP_FEE_REPLY
     product = _set_on_air(studio)
     save_qa(studio, (["còn hàng"], "Dạ mẫu nào shop lên LIVE cũng còn hàng ạ."))
     ai = FakeAI()
     desk = desk_for(studio, ai=ai, live=make_live(product["id"]))
-    assert _answered(desk, "xoay lại phí ship bao nhiêu")["reply"] == SHIP_FEE_REPLY
+    assert _answered(desk, "xoay lại phí ship bao nhiêu")["reply"] == SHIP_FEE_REPLY and ai.calls == []
     entry = _answered(desk, "còn hàng không shop")
-    assert entry["intent"] == "ASK_STOCK" and "Q&A" not in entry["reason"]
-    assert entry["reply"] != "Dạ mẫu nào shop lên LIVE cũng còn hàng ạ." and ai.calls == []
+    assert len(ai.calls) == 1 and entry["intent"] != "ASK_STOCK"
+    assert entry["reply"] != "Dạ mẫu nào shop lên LIVE cũng còn hàng ạ."
+
+
+def test_the_pinned_products_qa_hit_also_goes_to_the_ai_before_the_instant_lines(studio):
+    product = _set_on_air(studio)
+    studio.dispatch("studio.products.update", {"id": product["id"], "qa": [
+        {"keywords": ["còn hàng"], "answer": "Dạ mẫu này còn đủ size nha."}]})
+    ai = FakeAI()
+    desk = desk_for(studio, ai=ai, live=make_live(product["id"]))
+    _answered(desk, "còn hàng không shop")
+    assert len(ai.calls) == 1
+    # a comment hitting no Q&A still gets the instant stock line, no AI call
+    assert _answered(desk, "màu đen còn không")["intent"] == "ASK_STOCK" and len(ai.calls) == 1
 
 
 def test_a_request_to_the_presenter_is_answered_while_the_ai_is_off(studio):

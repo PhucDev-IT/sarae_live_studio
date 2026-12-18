@@ -79,3 +79,17 @@ Cả video nói về MỘT sản phẩm: `79 -[ Sét 3 Chi Tiết ] Áo Ghile C�
   (cùng merge 0.4.4 đang staged, CHƯA commit).
 - XONG `tu-van.md` (6 mục + nguồn hàng); đã chèn khối "Shop đã xác nhận" ở mục 5.
 - Còn lại (không thuộc việc video): commit merge 0.4.4 + sửa Nhập JSON trên `feat/qa-keywords-ai-decides` sau khi chạy lại test; 2 câu CẦN USER QUYẾT.
+
+## User quyết câu (2) (2026-12-18): "Để AI quyết"
+- Nhánh `feat/qa-before-quick` (worktree `.claude/worktrees/qa-before-quick`, từ dev 15b55e9): trong `replies.py answer()`,
+  sau câu phí ship, nếu AI bật và bình luận khớp Q&A (sản phẩm đang ghim hoặc shop, bỏ câu hứa freeship) → gọi AI, KHÔNG gửi câu nhanh
+  (`_quick`). Không khớp Q&A → câu nhanh như cũ. AI tắt → như cũ (ingest vẫn bỏ qua trừ phí ship / nhờ người trong video).
+  Hàm mới `_qa_hit`. Test: sửa `test_the_shipping_line_comes_first_and_a_qa_hit_goes_to_the_ai_before_the_instant_lines`,
+  thêm `test_the_pinned_products_qa_hit_also_goes_to_the_ai_before_the_instant_lines`.
+- Test dev 15b55e9 (trước thay đổi này): pytest 1419 pass, typecheck sạch, test:products 9/9.
+- Câu (1) (khớp nguyên cụm hay `keyword_span`) user CHƯA trả lời → giữ nguyên cụm.
+
+## Trạng thái cuối (2026-12-18)
+- `dev` = merge `feat/qa-keywords-ai-decides` (15b55e9: test 1419 pass, typecheck sạch, test:products 9/9)
+  + merge `feat/qa-before-quick` (Q&A khớp → AI quyết trước câu nhanh; test 1420 pass) — đã push.
+- Còn câu (1) chưa có quyết định của user: khớp từ khóa nguyên cụm (đang dùng) hay `keyword_span` của 0.4.4.

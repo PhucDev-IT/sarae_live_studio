@@ -31,7 +31,7 @@ from sarae_agent.errors import AgentError
 
 from .models import StudioError
 from .ai import product_brief
-from .knowledge import SHIP_FEE_REPLY, shipping_fee_question
+from .knowledge import SHIP_FEE_REPLY, free_shipping_claim, load_shop, qa_hits, shipping_fee_question
 from .quick_replies import (about_another_product, host_action_reply, host_action_request, mixed_size_reply,
                             variant_reply)
 from .speech import PriceReader
@@ -554,13 +554,19 @@ class ReplyDesk:
             params = {"comment": entry["comment"], "username": entry["nickname"] or entry["username"]}
             if entry["product_id"]:
                 params["product_id"] = entry["product_id"]
+            ai_on = self.ai.config()["config"]["enabled"]
             if shipping_fee_question(entry["comment"]):
                 # PM 9 Dec 2026: never free shipping; the fee depends on the viewer's TikTok account. No AI call.
                 result = {"intent": "ASK_SHIPPING", "reply": SHIP_FEE_REPLY, "needs_review": False,
                           "reason": "Phí ship: tùy tài khoản TikTok", "usage": None}
+            elif ai_on and self._qa_hit(entry):
+                # User 18 Dec 2026: a comment that hits the pinned product's or the shop's Q&A goes to the AI, which
+                # decides with the hit entries marked (khop); no fixed quick line is sent before it.
+                result = self.ai.reply(params, history=self._history_for(entry), others=self._others(entry["product_id"]),
+                                       models=self._models_on_air(), smart_size=self.settings()["smart_size"])
             elif (quick := self._quick(entry)) is not None:
                 result = quick
-            elif not self.ai.config()["config"]["enabled"]:
+            elif not ai_on:
                 # Let through with the AI off for a fixed line that was then not said (said just before, or another
                 # product named): nothing to answer with, as for any other comment while the AI is off.
                 with self._lock:
@@ -598,6 +604,18 @@ class ReplyDesk:
         # Every outcome goes to the session's chat history (exported as CSV): skipped, held for review, ready.
         self._log(entry)
         self._changed()
+
+    def _qa_hit(self, entry: dict) -> bool:
+        """Whether the comment hits an entry of the pinned product's or the shop's Q&A the AI may use (free-shipping
+        answers are never given to the AI). Any error reading them means no hit: the quick lines still work."""
+        try:
+            qa = list(load_shop(self.service)["qa"])
+            if entry["product_id"]:
+                qa += self.service.product_qa(entry["product_id"])
+            return any(not free_shipping_claim(item["answer"]) for item in qa_hits(entry["comment"], qa))
+        except Exception:  # noqa: BLE001 - a quick line or the AI still answers
+            log.warning("Could not read the Q&A for a comment.", exc_info=True)
+            return False
 
     def _quick(self, entry: dict) -> dict | None:
         """The owner's fixed lines (quick_replies.py), no AI call: a request to the recorded presenter, top and
