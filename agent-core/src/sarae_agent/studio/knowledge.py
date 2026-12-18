@@ -2,7 +2,8 @@
 
 - policies: the shop's own words on shipping, returns, inspection on delivery, payment. The AI may state them as facts.
 - qa: ready answers (the shop's, and each product's own). Each keyword is one way viewers ask that question, so a comment
-  holding ANY one of them (a whole phrase, accents ignored) hits the entry. Nothing is answered from a keyword alone
+  holding ANY one of them (keyword_span: whole words, a word or two may come between, accents count when typed) hits
+  the entry. Nothing is answered from a keyword alone
   ("đỏ đô còn size M không" hits a colour entry yet asks about stock): hits are only marked for the AI (khop), which
   answers with that entry when it really is the question and ignores it otherwise, as in sarae-ai-live-studio.
 - tidy_reply: viewers do not wait for a reviewer, so a reply is never held for one bad sentence. A sentence that quotes
@@ -85,17 +86,16 @@ def load_shop(service) -> dict:
 
 
 def qa_hits(text: str, qa: list[dict]) -> list[dict]:
-    """The Q&A entries with at least one keyword in ``text`` as a whole phrase, accents ignored: keywords are alternative
-    ways to ask, so one is enough ("màu gì" hits "Mau gi vay shop"; "ship" never hits "shipping"). No length limit:
-    the AI, not the match, decides whether the entry answers the comment."""
-    padded = f" {fold(text)} "
-    if not padded.strip():
+    """The Q&A entries with at least one keyword in ``text``: keywords are alternative ways to ask, so one is enough.
+    Each keyword is matched as dev 0.4.4 and the old app do (keyword_span, owner 18 Dec 2026): whole words, a few
+    words may come between ("còn hàng" hits "còn mẫu này hàng không"), and accents count when the viewer typed them
+    ("váy" does not hit "sao vậy shop"; "mau gi" typed without accents hits "màu gì"). No length limit: the AI, not
+    the match, decides whether the entry answers the comment."""
+    if not fold(text or ""):
         return []
-    return [item for item in qa if any(f" {fold(word)} " in padded for word in item["keywords"] if fold(word))]
+    return [item for item in qa if any(keyword_span(text, word) is not None for word in item["keywords"] if fold(word))]
 
 
-# keyword_span (dev 0.4.4, accent-aware, small gaps) is kept but qa_hits does not use it yet: the merge of 18 Dec 2026
-# kept qa_hits' whole-phrase match; whether hits should use keyword_span per keyword is the owner's call.
 def _plain_keyword(word: str) -> bool:
     return word == fold(word)
 
