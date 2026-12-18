@@ -1,0 +1,189 @@
+{
+  "product": "79 -[ Sét 3 Chi Tiết ] Áo Ghile Cổ Sen Đính Nơ Kèm Áo Thun Mix Chân Váy Dáng Xòe Xinh Xắn - Thinhhanshop",
+  "source": "LIVE linhphuongreview2 18/12/2026, phân tích ở docs/handoff/2026-12-18-live-qa/findings-part-0..3.md",
+  "ghi_chu": "Nút Nhập JSON chỉ nạp mục qa; mô tả và thông tin chi tiết (bảng size) của shop giữ nguyên. goi_y_* là gợi ý để chép tay nếu muốn.",
+  "qa": [
+    {
+      "keywords": [
+        "gồm gì",
+        "mấy món",
+        "set gồm",
+        "có áo trong không",
+        "có áo thun không",
+        "mấy chi tiết"
+      ],
+      "answer": "Dạ set gồm áo trong dài tay cổ sen, áo gile đính nơ mặc ngoài và chân váy xòe chữ A có sẵn quần bảo hộ bên trong. Áo và váy rời nhau, mặc riêng hay phối đồ khác đều được nha."
+    },
+    {
+      "keywords": [
+        "chất gì",
+        "vải gì",
+        "chất liệu",
+        "có phải nỉ không",
+        "vải dạ",
+        "có xù không"
+      ],
+      "answer": "Dạ áo gile và chân váy là vải dạ ép 2 lớp, lót full bên trong, dày dặn, đứng form, giặt không xù. Áo trong là cotton dày, co giãn 4 chiều nha."
+    },
+    {
+      "keywords": [
+        "có quần không",
+        "quần bảo hộ",
+        "váy có quần",
+        "có lót quần",
+        "có hở không",
+        "có lộ không"
+      ],
+      "answer": "Dạ chân váy có lót sẵn quần bảo hộ bên trong, quần mỏng không phải chất dạ nên mặc không bị cộm, đi lại ngồi xuống không lo hở nha."
+    },
+    {
+      "keywords": [
+        "cổ sen",
+        "cổ áo",
+        "nơ tháo được không",
+        "tháo nơ",
+        "đính nơ"
+      ],
+      "answer": "Dạ áo ngoài là áo gile đính nơ, áo trong là áo dài tay cổ sen, cổ sen lộ ra ngoài áo gile nhìn rất xinh. Nơ đính cố định phía trước, không tháo ra được nha."
+    },
+    {
+      "keywords": [
+        "phía sau",
+        "mặt sau",
+        "đằng sau",
+        "xem lưng",
+        "sau lưng"
+      ],
+      "answer": "Dạ trước và sau giống nhau, chỉ phía trước có nơ, phía sau trơn nha."
+    },
+    {
+      "keywords": [
+        "cạp chun",
+        "vòng eo",
+        "eo to",
+        "bụng to",
+        "số đo eo",
+        "cạp khóa"
+      ],
+      "answer": "Dạ chân váy cạp chun full, không có khóa nên không cần đo eo, eo khoảng 80 đến 88 vẫn mặc được. Cạp cao qua rốn nên che bụng tốt nha."
+    },
+    {
+      "keywords": [
+        "váy ngắn không",
+        "váy dài không",
+        "váy có ngắn",
+        "dài bao nhiêu",
+        "chữ a",
+        "váy xòe"
+      ],
+      "answer": "Dạ chân váy dáng chữ A, xòe, không ngắn quá. Muốn mặc ngắn hơn thì gập cạp lên như mẫu đang mặc, không cần cắt nha."
+    },
+    {
+      "keywords": [
+        "size nào",
+        "bao nhiêu cân",
+        "bảng size",
+        "mấy size",
+        "tư vấn size",
+        "mặc size gì"
+      ],
+      "answer": "Dạ có size S, M, L. Mình cho em xin chiều cao, cân nặng để em tư vấn size chuẩn theo bảng size nha."
+    },
+    {
+      "keywords": [
+        "vòng 1",
+        "vòng ngực",
+        "ngực to",
+        "bắp tay",
+        "tay to",
+        "lộ bắp tay"
+      ],
+      "answer": "Dạ áo gile rộng, vòng 1 khoảng 97 vẫn mặc được. Áo trong co giãn nên bắp tay to mặc vẫn thoải mái; thích kín tay hơn thì thay áo giữ nhiệt khác vì các món rời nhau nha."
+    },
+    {
+      "keywords": [
+        "màu gì",
+        "mấy màu",
+        "màu nào đẹp",
+        "màu đen",
+        "màu nâu",
+        "chọn màu"
+      ],
+      "answer": "Dạ có 2 màu nâu và đen. Đen tuyền nhìn gọn người, hợp người đậm; nâu tôn da, mặc lên nhìn da trắng hơn nha."
+    },
+    {
+      "keywords": [
+        "bầu",
+        "bà bầu",
+        "mang thai",
+        "có bầu"
+      ],
+      "answer": "Dạ chân váy cạp chun nên bầu bụng nhỏ mặc được. Bụng to thì váy sẽ bị ngắn lên và áo gile không che được bụng, mình báo em mấy tháng để em tư vấn nha."
+    },
+    {
+      "keywords": [
+        "mua lẻ",
+        "bán lẻ",
+        "bán riêng",
+        "chỉ lấy áo",
+        "lấy riêng váy",
+        "tách set"
+      ],
+      "answer": "Dạ áo trong thì bán lẻ được, còn áo gile và chân váy đi cùng nhau nên không tách lẻ nha."
+    },
+    {
+      "keywords": [
+        "phối đồ",
+        "mặc kiểu gì",
+        "mặc với gì",
+        "đi giày gì",
+        "quần tất",
+        "mix đồ"
+      ],
+      "answer": "Dạ mặc cả set với quần tất đen loại mỏng hoặc tất da và giày búp bê là xinh. Áo trong cổ sen tách ra mặc riêng với quần bò, quần short cũng đẹp nha."
+    },
+    {
+      "keywords": [
+        "có nóng không",
+        "ấm không",
+        "trời lạnh",
+        "mặc mùa nào",
+        "miền nam"
+      ],
+      "answer": "Dạ vải dạ dày nên mặc ấm, hợp trời se lạnh và đi chơi Tết, khoảng 22–23 độ vẫn mặc thoải mái nha."
+    },
+    {
+      "keywords": [
+        "mặc dịp gì",
+        "đi chơi tết",
+        "đi tết",
+        "noel",
+        "đi chơi",
+        "chụp ảnh"
+      ],
+      "answer": "Dạ set hợp đi chơi Tết, đi chơi cuối tuần hay chụp ảnh, mặc lên nhìn xinh xắn nha."
+    },
+    {
+      "keywords": [
+        "bao lâu có hàng",
+        "mấy ngày",
+        "giao lâu",
+        "kịp tết",
+        "kiểm hàng",
+        "giống live không"
+      ],
+      "answer": "Dạ hàng order từ Quảng Châu, giao khoảng 4 đến 6 ngày tùy khu vực. Mình được kiểm hàng khi nhận, hàng y như trên live nha."
+    }
+  ],
+  "goi_y_mo_ta": "Set gồm áo trong dài tay cổ sen, áo gile đính nơ mặc ngoài và chân váy xòe chữ A có sẵn quần bảo hộ bên trong; áo và váy rời nhau.\nÁo gile và chân váy: vải dạ ép 2 lớp, lót full bên trong, dày dặn, đứng form, váy xòe không rủ, giặt không xù. Áo trong: cotton dày, co giãn 4 chiều, bắp tay to vẫn mặc được.\nNơ đính cố định phía trước, không tháo được; trước và sau giống nhau, phía sau trơn.\nChân váy cạp chun full, không khóa, cạp cao qua rốn, che bụng; eo khoảng 80–88 cm vẫn mặc được. Muốn váy ngắn hơn thì gập cạp, không cần cắt. Áo gile rộng, vòng 1 khoảng 97 vẫn mặc được.\nMàu nâu và đen: đen tuyền nhìn gọn người, hợp người đậm; nâu tôn da, nhìn da trắng hơn.\nSize S, M, L: tư vấn theo bảng size của shop, luôn hỏi khách cả chiều cao và cân nặng.\nBầu bụng nhỏ mặc được; bụng to thì váy bị ngắn lên và áo gile không che được bụng.\nPhối: quần tất đen loại mỏng hoặc tất da, giày búp bê; áo trong cổ sen mặc riêng với quần bò, quần short cũng đẹp. Vải dạ mặc ấm, hợp trời se lạnh, đi chơi Tết.\nHàng order từ Quảng Châu, giao khoảng 4–6 ngày tùy khu vực. Khách được kiểm hàng khi nhận.",
+  "goi_y_thong_tin_them": {
+    "thanh_phan": "Áo trong dài tay cổ sen, áo gile đính nơ mặc ngoài, chân váy xòe chữ A có quần bảo hộ.",
+    "kieu_dang": "Nơ đính cố định phía trước, không tháo được; trước và sau giống nhau, phía sau trơn.",
+    "cap_vay": "Cạp chun full, có sẵn quần bảo hộ bên trong, không khóa, cạp cao qua rốn, che bụng; eo khoảng 80–88 cm mặc được.",
+    "form": "Gile rộng (vòng 1 khoảng 97 mặc được); áo trong co giãn; váy xòe chữ A, gập cạp để mặc ngắn hơn.",
+    "chon_mau": "Đen tuyền gọn người, hợp người đậm; nâu tôn da, nhìn da trắng hơn.",
+    "ba_bau": "Bầu bụng nhỏ mặc được; bụng to thì váy ngắn lên, gile không che được bụng.",
+    "phoi_do": "Quần tất đen mỏng hoặc tất da, giày búp bê; áo trong mặc riêng với quần bò, quần short.",
+    "nguon_hang": "Order từ Quảng Châu, giao khoảng 4–6 ngày tùy khu vực; khách được kiểm hàng khi nhận."
+  }
+}

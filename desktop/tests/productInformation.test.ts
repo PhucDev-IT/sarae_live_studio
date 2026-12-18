@@ -105,6 +105,8 @@ test('import reads this product from an export file or a plain file, and refuses
   const waist = productImportData({ facts: { size_by: 'waist', sizes: [{ size: 'S', note: '', weight_min: 40, waist_max: 66, bust_min: 'x' }] } }, target)
   assert.equal(waist.facts.size_by, 'waist')
   assert.deepEqual(waist.facts.sizes, [{ size: 'S', note: '', weight_min: 40, weight_max: null, height_min: null, height_max: null, waist_max: 66 }])
+  const qaOnly = productImportData({ product: 'Set', qa }, target)
+  assert.deepEqual(qaOnly, { qa }, 'a Q&A-only file leaves the description and the size chart alone')
   assert.throws(() => productImportData({ tiktok_product_id: '999', description: 'x' }, target), /TikTok khác/)
   assert.throws(() => productImportData({ products: [{ id: 'a' }, { id: 'b' }] }, target), /không có sản phẩm này/)
   assert.throws(() => productImportData([], target), /không phải thông tin sản phẩm/)

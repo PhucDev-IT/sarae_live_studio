@@ -48,7 +48,8 @@ export function productExportData(products: Product[], extra: Record<string, unk
   }
 }
 
-export type ImportedInformation = { description: string; facts: ProductFacts; qa: ShopQA[] }
+/** Only what the file has: a part the file leaves out keeps what the owner already wrote (a Q&A-only file keeps the size chart). */
+export type ImportedInformation = { description?: string; facts?: ProductFacts; qa?: ShopQA[] }
 type Target = Pick<Product, 'id' | 'tiktok_product_id'>
 
 const record = (value: unknown): Record<string, unknown> | null => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
@@ -74,8 +75,8 @@ export function productImportData(data: unknown, target: Target): ImportedInform
   const facts = record(entry.facts) ?? {}
   const extras = record(facts.extras) ?? {}
   return {
-    description: text(entry.description),
-    facts: {
+    ...('description' in entry ? { description: text(entry.description) } : {}),
+    ...(record(entry.facts) ? { facts: {
       sizes: Array.isArray(facts.sizes) ? facts.sizes.map(record).filter((row): row is Record<string, unknown> => !!row).map(row => ({
         size: text(row.size), note: text(row.note),
         weight_min: typeof row.weight_min === 'number' ? row.weight_min : null, weight_max: typeof row.weight_max === 'number' ? row.weight_max : null,
@@ -87,7 +88,7 @@ export function productImportData(data: unknown, target: Target): ImportedInform
       extras: Object.fromEntries(Object.entries(extras).filter(([, value]) => typeof value === 'string')) as Record<string, string>,
       ...(facts.pre_order === true ? { pre_order: true } : {}),
       ...(facts.size_by === 'waist' ? { size_by: 'waist' as const } : {}),
-    },
-    qa: Array.isArray(entry.qa) ? entry.qa.map(record).filter((item): item is Record<string, unknown> => !!item).map(item => ({ keywords: texts(item.keywords), answer: text(item.answer) })) : [],
+    } } : {}),
+    ...(Array.isArray(entry.qa) ? { qa: entry.qa.map(record).filter((item): item is Record<string, unknown> => !!item).map(item => ({ keywords: texts(item.keywords), answer: text(item.answer) })) } : {}),
   }
 }
